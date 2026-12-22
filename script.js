@@ -43,6 +43,14 @@ const forgotPasswordBtn = document.getElementById("forgotPasswordBtn");
 const resetPasswordPanel = document.getElementById("resetPasswordPanel");
 const newPassword = document.getElementById("newPassword");
 const confirmNewPassword = document.getElementById("confirmNewPassword");
+const changePasswordBtn = document.getElementById("changePasswordBtn");
+const changePasswordPanel = document.getElementById("changePasswordPanel");
+const currentAccountPassword = document.getElementById("currentAccountPassword");
+const newAccountPassword = document.getElementById("newAccountPassword");
+const confirmAccountPassword = document.getElementById("confirmAccountPassword");
+const changePasswordStatus = document.getElementById("changePasswordStatus");
+const saveAccountPasswordBtn = document.getElementById("saveAccountPasswordBtn");
+const cancelChangePasswordBtn = document.getElementById("cancelChangePasswordBtn");
 const resetPasswordStatus = document.getElementById("resetPasswordStatus");
 const updatePasswordBtn = document.getElementById("updatePasswordBtn");
 const signOutBtn = document.getElementById("signOutBtn");
@@ -766,6 +774,7 @@ async function handleSession(session) {
   }
 
   resetPasswordPanel.hidden = true;
+  if (!currentUser) changePasswordPanel.hidden = true;
   authForm.hidden = Boolean(currentUser);
   loggedInPanel.hidden = !currentUser;
 
@@ -937,6 +946,96 @@ function setResetPasswordStatus(message = "", type = "info") {
   resetPasswordStatus.className = `auth-status ${message ? type : ""}`;
 }
 
+
+function setChangePasswordStatus(message = "", type = "info") {
+  if (!changePasswordStatus) return;
+  changePasswordStatus.textContent = message;
+  changePasswordStatus.className = `auth-status ${message ? type : ""}`;
+}
+
+function openChangePassword() {
+  if (!currentUser) return;
+  currentAccountPassword.value = "";
+  newAccountPassword.value = "";
+  confirmAccountPassword.value = "";
+  setChangePasswordStatus("");
+  loggedInPanel.hidden = true;
+  changePasswordPanel.hidden = false;
+  setTimeout(() => currentAccountPassword.focus(), 60);
+}
+
+function closeChangePassword() {
+  currentAccountPassword.value = "";
+  newAccountPassword.value = "";
+  confirmAccountPassword.value = "";
+  setChangePasswordStatus("");
+  changePasswordPanel.hidden = true;
+  loggedInPanel.hidden = !currentUser;
+}
+
+async function saveAccountPassword() {
+  setChangePasswordStatus("");
+
+  if (!supabaseClient || !currentUser) {
+    setChangePasswordStatus("Sesi login tidak ditemukan. Silakan login kembali.", "error");
+    return;
+  }
+
+  const currentPassword = currentAccountPassword.value;
+  const password = newAccountPassword.value;
+  const confirmPassword = confirmAccountPassword.value;
+
+  if (!currentPassword) {
+    setChangePasswordStatus("Masukkan password lama terlebih dahulu.", "error");
+    currentAccountPassword.focus();
+    return;
+  }
+  if (password.length < 6) {
+    setChangePasswordStatus("Password baru minimal 6 karakter.", "error");
+    newAccountPassword.focus();
+    return;
+  }
+  if (password !== confirmPassword) {
+    setChangePasswordStatus("Konfirmasi password baru belum sama.", "error");
+    confirmAccountPassword.focus();
+    return;
+  }
+  if (password === currentPassword) {
+    setChangePasswordStatus("Password baru harus berbeda dari password lama.", "error");
+    newAccountPassword.focus();
+    return;
+  }
+
+  saveAccountPasswordBtn.disabled = true;
+  saveAccountPasswordBtn.textContent = "Menyimpan…";
+  setChangePasswordStatus("Memverifikasi password lama dan menyimpan password baru…", "info");
+
+  try {
+    const { error } = await supabaseClient.auth.updateUser({
+      password,
+      current_password: currentPassword
+    });
+
+    if (error) {
+      setChangePasswordStatus(error.message || "Password gagal diubah. Periksa password lama lalu coba lagi.", "error");
+      return;
+    }
+
+    currentAccountPassword.value = "";
+    newAccountPassword.value = "";
+    confirmAccountPassword.value = "";
+    setChangePasswordStatus("Password berhasil diubah. Gunakan password baru saat login berikutnya.", "success");
+    showToast("Password akun berhasil diubah");
+  } catch (err) {
+    console.error(err);
+    setChangePasswordStatus("Terjadi kesalahan saat mengubah password. Coba lagi.", "error");
+  } finally {
+    saveAccountPasswordBtn.disabled = false;
+    saveAccountPasswordBtn.textContent = "Simpan Password Baru";
+  }
+}
+
+
 async function sendPasswordReset() {
   setAuthStatus("");
 
@@ -982,6 +1081,7 @@ function showPasswordRecovery(session) {
 
   authForm.hidden = true;
   loggedInPanel.hidden = true;
+  changePasswordPanel.hidden = true;
   resetPasswordPanel.hidden = false;
 
   cloudModalInfo.textContent = "Masukkan password baru untuk akun NOTE KENZO.";
@@ -2996,6 +3096,15 @@ cloudModal.addEventListener("click", e => {
 signInBtn.addEventListener("click", signIn);
 forgotPasswordBtn.addEventListener("click", sendPasswordReset);
 updatePasswordBtn.addEventListener("click", updateRecoveredPassword);
+changePasswordBtn.addEventListener("click", openChangePassword);
+cancelChangePasswordBtn.addEventListener("click", closeChangePassword);
+saveAccountPasswordBtn.addEventListener("click", saveAccountPassword);
+confirmAccountPassword.addEventListener("keydown", e => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    saveAccountPassword();
+  }
+});
 confirmNewPassword.addEventListener("keydown", e => {
   if (e.key === "Enter") {
     e.preventDefault();
