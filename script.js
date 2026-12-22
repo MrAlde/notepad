@@ -1218,7 +1218,7 @@ function parseSheetImport(raw) {
   // Keep the first occurrence so later per-bank breakdowns are not double-counted.
   const summaryOnlyFields = new Set([
     "feeTtxBank", "feeAdmBank", "feeSmsBank", "feeTtxQrisAndi",
-    "feeTtxQrisMinera", "feeQrisOasis", "feeQrisMinera",
+    "feeTtxQrisMinera", "feeQrisOasis", "feeQrisMinera", "totalQris",
     "setorRh", "setorKasUsdt", "setorKasFnc", "injectDrKasFnc",
     "threeD", "bunga"
   ]);
