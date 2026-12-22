@@ -1102,154 +1102,366 @@ function closeCloud() {
 /* ===== GOOGLE SHEETS IMPORT ===== */
 function normalizeSheetLabel(value) {
   return String(value || "")
-    .replace(/^\uFEFF/, "")
+    .replace(/^\\uFEFF/, "")
+    .replace(/\\u00a0/g, " ")
     .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[\\u0300-\\u036f]/g, "")
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, "");
 }
 
-function parseSheetAmount(value) {
-  const raw = String(value || "").trim();
-  if (!raw || raw === "-" || raw === "—") return null;
-  const negative = /^\s*-/.test(raw);
-  const digits = raw.replace(/[^\d]/g, "");
-  if (!digits) return null;
+function cleanSheetCell(value) {
+  return String(value ?? "")
+    .replace(/&#x20;/gi, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/<[^>]*>/g, "")
+    .replace(/\\*\\*/g, "")
+    .trim();
+}
+
+function parseSheetAmountInfo(value) {
+  const raw = cleanSheetCell(value);
+  if (!raw) return { kind: "blank", value: null, raw: "" };
+  if (/^[-—–−]+$/.test(raw)) return { kind: "dash", value: 0, raw: "-" };
+
+  const negative = /^\\s*-/.test(raw) || /^\\(.*\\)$/.test(raw);
+  const digits = raw.replace(/[^\\d]/g, "");
+  if (!digits) return { kind: "invalid", value: null, raw };
   const amount = Number(digits);
-  return Number.isSafeInteger(amount) ? (negative ? -amount : amount) : null;
+  if (!Number.isSafeInteger(amount)) return { kind: "invalid", value: null, raw };
+  return { kind: "number", value: negative ? -amount : amount, raw };
+}
+
+function isUsableSheetAmount(info) {
+  return !!info && (info.kind === "number" || info.kind === "dash");
 }
 
 function formatSheetAmount(value) {
   return Number(value).toLocaleString("en-US");
 }
 
+function formatSheetValue(info, includePlus = false) {
+  if (!info || info.kind === "blank" || info.kind === "invalid") return "—";
+  if (info.kind === "dash") return "-";
+  if (includePlus) {
+    return (info.value < 0 ? "- " : "+ ") + formatSheetAmount(Math.abs(info.value));
+  }
+  return formatSheetAmount(info.value);
+}
+
+function parseSheetDate(value) {
+  const raw = cleanSheetCell(value);
+  const match = raw.match(/\\b(\\d{1,2})[-/ ]([A-Za-z]{3,9})[-/ ](\\d{2,4})\\b/);
+  if (!match) return null;
+
+  const monthNames = {
+    JAN: "JANUARI", JANUARY: "JANUARI",
+    FEB: "FEBRUARI", FEBRUARY: "FEBRUARI",
+    MAR: "MARET", MARCH: "MARET",
+    APR: "APRIL", APRIL: "APRIL",
+    MAY: "MEI",
+    JUN: "JUNI", JUNE: "JUNI",
+    JUL: "JULI", JULY: "JULI",
+    AUG: "AGUSTUS", AUGUST: "AGUSTUS",
+    SEP: "SEPTEMBER", SEPT: "SEPTEMBER", SEPTEMBER: "SEPTEMBER",
+    OCT: "OKTOBER", OCTOBER: "OKTOBER",
+    NOV: "NOVEMBER", NOVEMBER: "NOVEMBER",
+    DEC: "DESEMBER", DECEMBER: "DESEMBER"
+  };
+
+  const month = monthNames[match[2].toUpperCase()];
+  return month ? Number(match[1]) + " " + month : null;
+}
+
 function parseSheetImport(raw) {
   const aliases = new Map([
-    ["SMCSNSTANDI", "qrisAndi"],
+    ["BR", "br"],
+    ["PT", "pt"],
+    ["HP", "hp"],
+    ["OR", "or"],
+    ["SMC5NSTANDI", "qrisAndi"],
     ["MINERAPAY", "qrisMinera"],
     ["OASIS", "oasis"],
     ["OASISWD", "oasisWd"],
-    ["BR", "br"],
-    ["PT", "pt"],
-    ["OR", "or"],
     ["QRIS", "totalQris"],
-    ["TQRIS", "totalQris"]
+    ["TQRIS", "totalQris"],
+    ["STOCK", "stock"],
+    ["REGIS", "regis"],
+    ["NEWDP", "newDp"],
+    ["TRSD", "trsD"],
+    ["TRSW", "trsW"],
+    ["TTRS", "ttrs"],
+    ["PA", "pa"],
+    ["TT", "tt"],
+    ["LP", "lp"],
+    ["D", "debit"],
+    ["W", "withdraw"],
+    ["SLSH", "selisih"],
+    ["CROSS", "cross"],
+    ["BIAYATTXBANK", "feeTtxBank"],
+    ["BIAYAADMBANK", "feeAdmBank"],
+    ["BIAYASMSBANK", "feeSmsBank"],
+    ["BIAYATTXQRISANDI", "feeTtxQrisAndi"],
+    ["BIAYATTXQRISMINERA", "feeTtxQrisMinera"],
+    ["BIAYAFEEQRISOASIS", "feeQrisOasis"],
+    ["BIAYAFEERQISMINERA", "feeQrisMinera"],
+    ["BIAYAFEQRISMINERA", "feeQrisMinera"],
+    ["SETORRH", "setorRh"],
+    ["SETORKASUSDT", "setorKasUsdt"],
+    ["SETORKASFNC", "setorKasFnc"],
+    ["INJECTDRKASFNC", "injectDrKasFnc"],
+    ["3D", "threeD"],
+    ["BUNGA", "bunga"]
+  ]);
+
+  // Cost totals are shown in the summary block before the per-bank detail blocks.
+  // Keep the first occurrence so later per-bank breakdowns are not double-counted.
+  const summaryOnlyFields = new Set([
+    "feeTtxBank", "feeAdmBank", "feeSmsBank", "feeTtxQrisAndi",
+    "feeTtxQrisMinera", "feeQrisOasis", "feeQrisMinera",
+    "setorRh", "setorKasUsdt", "setorKasFnc", "injectDrKasFnc",
+    "threeD", "bunga"
   ]);
 
   const values = {};
+  const seen = new Set();
   const conflicts = [];
-  const lines = String(raw || "").split(/\r?\n/);
+  let date = null;
 
+  const lines = String(raw || "").replace(/\\r/g, "").split("\\n");
   for (const line of lines) {
     if (!line.trim()) continue;
 
-    let cells = line.split("\t").map(cell => cell.trim()).filter(Boolean);
-    let label = "";
-    let rawAmount = "";
-
-    if (cells.length >= 2) {
-      label = cells[0];
-      rawAmount = cells[cells.length - 1];
+    let cells;
+    if (line.includes("\\t")) {
+      cells = line.split("\\t");
+    } else if (line.includes("|")) {
+      cells = line.split("|").slice(1, -1);
     } else {
-      const match = line.trim().match(/^(.+?)\s*(?:[:：]|\s)\s*(-|—|[\d][\d.,]*)$/);
-      if (!match) continue;
-      label = match[1].trim();
-      rawAmount = match[2].trim();
+      const match = line.trim().match(/^(.+?)\\s*(?:[:：]|\\s{2,})\\s*(.*?)$/);
+      cells = match ? [match[1], match[2]] : [line.trim()];
     }
 
+    const cleanedCells = cells.map(cleanSheetCell);
+    if (!date) {
+      for (const cell of cleanedCells) {
+        date = parseSheetDate(cell);
+        if (date) break;
+      }
+    }
+
+    const firstIndex = cleanedCells.findIndex(cell => cell !== "");
+    if (firstIndex < 0) continue;
+
+    const label = cleanedCells[firstIndex];
+    const amountCell = cleanedCells.slice(firstIndex + 1).reverse().find(cell => cell !== "") || "";
     const field = aliases.get(normalizeSheetLabel(label));
     if (!field) continue;
 
-    const amount = parseSheetAmount(rawAmount);
-    if (amount === null) continue;
+    const parsed = parseSheetAmountInfo(amountCell);
+    if (!seen.has(field)) {
+      values[field] = parsed;
+      seen.add(field);
+      continue;
+    }
 
-    if (Object.prototype.hasOwnProperty.call(values, field) && values[field] !== amount) {
+    if (summaryOnlyFields.has(field)) continue;
+    if (parsed.kind === "blank") continue;
+
+    const previous = values[field];
+    if (previous?.kind === "blank" || previous?.kind === "invalid") {
+      values[field] = parsed;
+    } else if (
+      isUsableSheetAmount(previous) &&
+      isUsableSheetAmount(parsed) &&
+      (previous.value !== parsed.value || previous.kind !== parsed.kind)
+    ) {
       conflicts.push(label);
-      delete values[field];
-      values["__conflict_" + field] = true;
-    } else if (!values["__conflict_" + field]) {
-      values[field] = amount;
     }
   }
 
-  const updates = [];
-  const addUpdate = (label, value, source) => {
-    if (Number.isSafeInteger(value)) updates.push({ label, value, source });
-  };
+  const valid = key => isUsableSheetAmount(values[key]);
+  const missingCore = [
+    ["BR", "br"], ["PT", "pt"], ["HP", "hp"], ["OR", "or"],
+    ["QRIS ANDI", "qrisAndi"], ["QRIS MINERA", "qrisMinera"],
+    ["OASIS", "oasis"], ["OASIS WD", "oasisWd"]
+  ].filter(([, key]) => !valid(key)).map(([label]) => label);
 
-  const detailKeys = ["qrisAndi", "qrisMinera", "oasis", "oasisWd"];
-  const hasAllQrisDetails = detailKeys.every(key => Number.isSafeInteger(values[key]));
+  const hasAllQrisDetails = ["qrisAndi", "qrisMinera", "oasis", "oasisWd"].every(valid);
   const detailTotal = hasAllQrisDetails
-    ? values.qrisAndi + values.qrisMinera + values.oasis + values.oasisWd
+    ? values.qrisAndi.value + values.qrisMinera.value + values.oasis.value + values.oasisWd.value
     : null;
 
-  addUpdate("BR", values.br, "BR");
-  addUpdate("PT", values.pt, "PT");
-  addUpdate("OR", values.or, "OR");
-  addUpdate("QRIS ANDI", values.qrisAndi, "SMCS NST - ANDI");
-  addUpdate("QRIS MINERA", values.qrisMinera, "MINERAPAY");
-
-  if (Number.isSafeInteger(values.oasis) && Number.isSafeInteger(values.oasisWd)) {
-    addUpdate("QRIS OASIS", values.oasis + values.oasisWd, "OASIS + OASIS WD");
+  let qrisOasis = null;
+  if (valid("oasis") && valid("oasisWd")) {
+    const bothDash = values.oasis.kind === "dash" && values.oasisWd.kind === "dash";
+    qrisOasis = bothDash
+      ? { kind: "dash", value: 0, raw: "-" }
+      : { kind: "number", value: values.oasis.value + values.oasisWd.value, raw: "OASIS + OASIS WD" };
   }
 
-  // STOCK is intentionally not read from Google Sheets.
-  // It will be calculated later from the final balances inside the SO188 note.
+  const updates = [];
+  const addUpdate = (target, key, source, options = {}) => {
+    if (valid(key)) {
+      updates.push({
+        target,
+        value: values[key],
+        source,
+        section: options.section || "main",
+        includePlus: !!options.includePlus
+      });
+    }
+  };
+
+  addUpdate("BR", "br", "BR");
+  addUpdate("PT", "pt", "PT");
+  addUpdate("HP", "hp", "HP");
+  addUpdate("OR", "or", "OR");
+  addUpdate("QRIS ANDI", "qrisAndi", "SMC5 NST - ANDI");
+  addUpdate("QRIS MINERA", "qrisMinera", "MINERAPAY");
+  if (qrisOasis) updates.push({ target: "QRIS OASIS", value: qrisOasis, source: "OASIS + OASIS WD", section: "main" });
+
+  addUpdate("R", "regis", "REGIS", { section: "transactions" });
+  addUpdate("D", "newDp", "NEW DP", { section: "transactions" });
+  addUpdate("DP", "trsD", "TRS D", { section: "transactions" });
+  addUpdate("WD", "trsW", "TRS W", { section: "transactions" });
+  addUpdate("TRX", "ttrs", "T. TRS", { section: "transactions" });
+  addUpdate("PA", "pa", "PA", { section: "transactions" });
+
+  addUpdate("TT", "tt", "TT", { includePlus: true });
+  addUpdate("LP", "lp", "LP", { includePlus: true });
+  addUpdate("D", "debit", "D", { section: "amounts" });
+  addUpdate("W", "withdraw", "W", { section: "amounts" });
+  addUpdate("SELISIH", "selisih", "SLSH");
+  addUpdate("CROSS", "cross", "CROSS");
+
+  addUpdate("SETOR KAS FNC", "setorKasFnc", "SETOR KAS FNC", { section: "expenses" });
+  addUpdate("BIAYA FEE QRIS OASIS", "feeQrisOasis", "BIAYA FEE QRIS OASIS", { section: "expenses" });
+  addUpdate("BIAYA TTX BANK", "feeTtxBank", "BIAYA TTX BANK", { section: "expenses" });
+
   return {
     values,
     updates,
     conflicts,
-    detailTotal,
-    totalQris: values.totalQris,
+    date,
+    missingCore,
     hasAllQrisDetails,
-    hasOasisPair: Number.isSafeInteger(values.oasis) && Number.isSafeInteger(values.oasisWd)
+    detailTotal,
+    totalQris: valid("totalQris") ? values.totalQris : null,
+    stockFromSheet: valid("stock") ? values.stock : null
   };
 }
 
 function buildSheetImportResult(noteText, plan) {
-  const lines = String(noteText || "").split(/\r?\n/);
+  const lines = String(noteText || "").split(/\\r?\\n/);
   const errors = [];
+  const warnings = [];
   const applied = [];
-  const componentLabels = ["BR", "PT", "HP", "OR", "QRIS ANDI", "QRIS MINERA", "QRIS OASIS"];
+  const sectionTotals = {};
 
-  function findIndexes(label) {
-    const targetKey = normalizeSheetLabel(label);
+  function lineMatch(line) {
+    return String(line || "").match(/^(\\s*)([^:]+?)(\\s*:\\s*)(.*)$/);
+  }
+
+  function findLabelIndexes(label, startIndex = 0, endIndex = lines.length) {
+    const target = normalizeSheetLabel(label);
     const indexes = [];
-    lines.forEach((line, index) => {
-      const match = line.match(/^(\s*)([^:]+?)(\s*:\s*)(.*)$/);
-      if (match && normalizeSheetLabel(match[2]) === targetKey) indexes.push(index);
-    });
+    for (let i = Math.max(0, startIndex); i < Math.min(lines.length, endIndex); i++) {
+      const match = lineMatch(lines[i]);
+      if (match && normalizeSheetLabel(match[2]) === target) indexes.push(i);
+    }
     return indexes;
   }
 
-  function replaceLine(label, value) {
-    const indexes = findIndexes(label);
-    if (indexes.length !== 1) {
-      errors.push(indexes.length
-        ? label + " muncul lebih dari sekali di catatan."
-        : "Baris " + label + " tidak ditemukan di catatan.");
+  function findHeadingIndex(label) {
+    const target = normalizeSheetLabel(label);
+    return lines.findIndex(line => {
+      const trimmed = String(line || "").trim();
+      return trimmed && normalizeSheetLabel(trimmed.replace(/:.*$/, "")) === target;
+    });
+  }
+
+  function replaceAtIndex(index, label, value, includePlus = false) {
+    if (index < 0 || index >= lines.length) {
+      errors.push("Baris " + label + " tidak ditemukan di catatan.");
       return false;
     }
-
-    const index = indexes[0];
-    const match = lines[index].match(/^(\s*)([^:]+?)(\s*:\s*)(.*)$/);
-    lines[index] = match[1] + match[2] + match[3] + formatSheetAmount(value);
+    const match = lineMatch(lines[index]);
+    if (!match) {
+      errors.push("Format baris " + label + " tidak sesuai.");
+      return false;
+    }
+    lines[index] = match[1] + match[2] + match[3] + formatSheetValue(value, includePlus);
     applied.push(label);
     return true;
   }
 
-  // Apply imported component balances first. The STOCK value from Sheets is never used.
-  for (const item of plan.updates) {
-    if (normalizeSheetLabel(item.label) === "STOCK") continue;
-    replaceLine(item.label, item.value);
+  function replaceUnique(label, value, startIndex = 0, endIndex = lines.length, includePlus = false) {
+    const indexes = findLabelIndexes(label, startIndex, endIndex);
+    if (indexes.length !== 1) {
+      errors.push(indexes.length
+        ? label + " muncul lebih dari sekali pada bagian yang seharusnya unik."
+        : "Baris " + label + " tidak ditemukan di catatan.");
+      return false;
+    }
+    return replaceAtIndex(indexes[0], label, value, includePlus);
   }
 
-  // Sum the final values now present in the note, including HP when it has a number.
+  function sectionRange(header) {
+    const startIndex = findHeadingIndex(header);
+    if (startIndex < 0) return null;
+    const totalIndex = findLabelIndexes("TOTAL", startIndex + 1)[0];
+    if (!Number.isInteger(totalIndex)) return null;
+    return { start: startIndex, end: totalIndex, total: totalIndex };
+  }
+
+  // Update the report date when the source contains a readable date.
+  if (plan.date) {
+    const dateIndex = lines.findIndex(line => /^\\s*TGL\\s+/i.test(line));
+    if (dateIndex >= 0) {
+      lines[dateIndex] = lines[dateIndex].replace(/^(\\s*TGL\\s+).*$/i, "$1" + plan.date);
+      applied.push("TGL");
+    } else {
+      warnings.push("Baris TGL tidak ditemukan; tanggal tidak diubah.");
+    }
+  }
+
+  const transactionStart = findLabelIndexes("R")[0];
+  const transactionEnd = findLabelIndexes("TT")[0] ?? lines.length;
+  const amountStart = findLabelIndexes("LP")[0] + 1;
+  const amountEnd = findLabelIndexes("SELISIH")[0] ?? lines.length;
+  const expenseRange = sectionRange("UANG KELUAR");
+
+  for (const item of plan.updates) {
+    if (item.section === "transactions") {
+      replaceUnique(item.target, item.value, transactionStart, transactionEnd);
+    } else if (item.section === "amounts") {
+      replaceUnique(item.target, item.value, amountStart, amountEnd);
+    } else if (item.section === "expenses") {
+      if (!expenseRange) {
+        errors.push("Bagian UANG KELUAR atau TOTAL-nya tidak ditemukan.");
+      } else {
+        const indexes = findLabelIndexes(item.target, expenseRange.start + 1, expenseRange.end);
+        if (indexes.length === 1) {
+          replaceAtIndex(indexes[0], item.target, item.value);
+        } else if (indexes.length > 1) {
+          errors.push(item.target + " muncul lebih dari sekali di UANG KELUAR.");
+        } else {
+          warnings.push(item.target + " ada di Google Sheets tetapi belum ada di template SO188.");
+        }
+      }
+    } else {
+      replaceUnique(item.target, item.value, 0, lines.length, item.includePlus);
+    }
+  }
+
+  // STOCK is calculated from the final balances in SO188, never copied from Sheets.
+  const componentLabels = ["BR", "PT", "HP", "OR", "QRIS ANDI", "QRIS MINERA", "QRIS OASIS"];
   let calculatedStock = 0;
   const breakdown = [];
 
   for (const label of componentLabels) {
-    const indexes = findIndexes(label);
+    const indexes = findLabelIndexes(label);
     if (indexes.length !== 1) {
       errors.push(indexes.length
         ? label + " muncul lebih dari sekali di catatan."
@@ -1257,32 +1469,71 @@ function buildSheetImportResult(noteText, plan) {
       continue;
     }
 
-    const match = lines[indexes[0]].match(/^(\s*)([^:]+?)(\s*:\s*)(.*)$/);
-    const rawValue = match ? match[4].trim() : "";
-    let amount = parseSheetAmount(rawValue);
+    const match = lineMatch(lines[indexes[0]]);
+    const parsed = parseSheetAmountInfo(match ? match[4] : "");
+    if (parsed.kind === "dash") {
+      breakdown.push({ label, value: 0 });
+    } else if (parsed.kind === "number") {
+      calculatedStock += parsed.value;
+      breakdown.push({ label, value: parsed.value });
+    } else {
+      errors.push("Nominal " + label + " belum valid: " + (parsed.raw || "(kosong)") + ".");
+    }
+  }
 
-    // A dash means this balance is zero; blank or unreadable values are not assumed to be zero.
-    if (amount === null && /^[-—–]$/.test(rawValue)) amount = 0;
+  if (breakdown.length === componentLabels.length) {
+    calculatedStock = breakdown.reduce((sum, item) => sum + item.value, 0);
+    if (Number.isSafeInteger(plan.stockFromSheet?.value) && plan.stockFromSheet.value !== calculatedStock) {
+      errors.push("STOCK hasil hitung " + formatSheetAmount(calculatedStock) +
+        " berbeda dari STOCK Google Sheets " + formatSheetAmount(plan.stockFromSheet.value) + ".");
+    }
+    replaceUnique("STOCK", { kind: "number", value: calculatedStock });
+  }
 
-    if (!Number.isSafeInteger(amount)) {
-      errors.push("Nominal " + label + " belum valid: \"" + rawValue + "\".");
-      continue;
+  if (
+    plan.hasAllQrisDetails &&
+    plan.totalQris &&
+    plan.totalQris.kind === "number" &&
+    plan.detailTotal !== plan.totalQris.value
+  ) {
+    errors.push("Rincian QRIS " + formatSheetAmount(plan.detailTotal) +
+      " tidak sama dengan total QRIS di Google Sheets " + formatSheetAmount(plan.totalQris.value) + ".");
+  }
+
+  function recalculateSectionTotal(header) {
+    const range = sectionRange(header);
+    if (!range) {
+      errors.push("Bagian " + header + " atau baris TOTAL-nya tidak ditemukan.");
+      return;
     }
 
-    calculatedStock += amount;
-    breakdown.push({ label, value: amount });
+    let sum = 0;
+    for (let i = range.start + 1; i < range.end; i++) {
+      const match = lineMatch(lines[i]);
+      if (!match) continue;
+      if (normalizeSheetLabel(match[2]) === "TOTAL") continue;
+
+      const parsed = parseSheetAmountInfo(match[4]);
+      if (parsed.kind === "number") sum += parsed.value;
+      else if (parsed.kind === "dash" || parsed.kind === "blank") continue;
+      else errors.push("Nominal pada bagian " + header + " tidak valid: " + parsed.raw + ".");
+    }
+
+    replaceAtIndex(range.total, "TOTAL", { kind: "number", value: sum });
+    sectionTotals[normalizeSheetLabel(header)] = sum;
   }
 
-  if (breakdown.length === componentLabels.length && errors.length === 0) {
-    replaceLine("STOCK", calculatedStock);
-  }
+  recalculateSectionTotal("UANG KELUAR");
+  recalculateSectionTotal("UANG MASUK");
 
   return {
     lines,
     errors,
+    warnings,
     applied,
     calculatedStock: errors.length ? null : calculatedStock,
-    breakdown
+    breakdown,
+    sectionTotals
   };
 }
 
@@ -1294,13 +1545,13 @@ function setSheetImportStatus(message = "", type = "info") {
 function openSheetImport() {
   sheetImportPlan = null;
   sheetImportInput.value = "";
-  sheetImportPreview.innerHTML = '<div class="sheet-preview-empty">Tempel data Google Sheets untuk melihat preview.</div>';
+  sheetImportPreview.innerHTML = '<div class="sheet-preview-empty">Tempel hasil salinan Google Sheets untuk melihat preview SO188.</div>';
   applySheetImportBtn.disabled = true;
 
-  const isSo188 = /\bSO188\b/i.test(editor.value);
+  const isSo188 = /\\bSO188\\b/i.test(editor.value);
   setSheetImportStatus(
     isSo188
-      ? "Tab SO188 terdeteksi. Data akan diperiksa sebelum diterapkan."
+      ? "Tab SO188 terdeteksi. Salin seluruh tabel hasil Google Sheets, lalu tempel satu kali."
       : "Buka tab SO188 terlebih dahulu agar data tidak masuk ke catatan yang salah.",
     isSo188 ? "success" : "error"
   );
@@ -1333,28 +1584,44 @@ function renderSheetImportPreview() {
   const plan = parseSheetImport(raw);
   sheetImportPlan = plan;
 
-  const isSo188 = /\bSO188\b/i.test(editor.value);
+  const isSo188 = /\\bSO188\\b/i.test(editor.value);
   const result = buildSheetImportResult(editor.value, plan);
 
   const heading = document.createElement("div");
   heading.className = "sheet-preview-heading";
-  heading.textContent = "Nominal akhir yang akan diperbarui";
+  heading.textContent = "Hasil yang akan diperbarui di SO188";
   sheetImportPreview.appendChild(heading);
 
-  if (!plan.updates.length) {
-    const empty = document.createElement("div");
-    empty.className = "sheet-preview-empty";
-    empty.textContent = "Belum ada baris yang cocok. Salin dua kolom: nama keterangan dan nominal.";
-    sheetImportPreview.appendChild(empty);
-  }
+  const previewItems = plan.updates.map(item => ({
+    label: item.target,
+    value: item.value,
+    source: item.source
+  }));
 
-  const previewItems = plan.updates.filter(item => normalizeSheetLabel(item.label) !== "STOCK");
   if (Number.isSafeInteger(result.calculatedStock)) {
     previewItems.push({
       label: "STOCK",
-      value: result.calculatedStock,
-      source: "Jumlah saldo akhir di SO188"
+      value: { kind: "number", value: result.calculatedStock },
+      source: "Hitung otomatis dari 7 saldo akhir"
     });
+  }
+
+  for (const [header, label] of [["UANG KELUAR", "TOTAL UANG KELUAR"], ["UANG MASUK", "TOTAL UANG MASUK"]]) {
+    const total = result.sectionTotals[normalizeSheetLabel(header)];
+    if (Number.isSafeInteger(total)) {
+      previewItems.push({ label, value: { kind: "number", value: total }, source: "Jumlah baris pada bagian " + header });
+    }
+  }
+
+  if (plan.date) {
+    previewItems.unshift({ label: "TANGGAL", value: { kind: "text", text: plan.date }, source: "Tanggal Google Sheets" });
+  }
+
+  if (!previewItems.length) {
+    const empty = document.createElement("div");
+    empty.className = "sheet-preview-empty";
+    empty.textContent = "Belum ada hasil yang cocok. Pastikan seluruh tabel Google Sheets ikut disalin.";
+    sheetImportPreview.appendChild(empty);
   }
 
   for (const item of previewItems) {
@@ -1365,7 +1632,7 @@ function renderSheetImportPreview() {
     name.textContent = item.label;
 
     const amount = document.createElement("strong");
-    amount.textContent = formatSheetAmount(item.value);
+    amount.textContent = item.value?.kind === "text" ? item.value.text : formatSheetValue(item.value, false);
 
     const source = document.createElement("small");
     source.textContent = item.source;
@@ -1374,59 +1641,66 @@ function renderSheetImportPreview() {
     sheetImportPreview.appendChild(row);
   }
 
-  if (!plan.hasOasisPair) {
+  if (plan.missingCore.length) {
     const warning = document.createElement("div");
     warning.className = "sheet-preview-warning";
-    warning.textContent = "QRIS OASIS tidak diambil dari sumber: pastikan baris OASIS dan OASIS WD sama-sama ikut disalin jika ingin memperbaruinya.";
+    warning.textContent = "Data saldo wajib belum terbaca: " + plan.missingCore.join(", ") +
+      ". Salin ulang seluruh tabel, termasuk baris yang berisi tanda '-'.";
     sheetImportPreview.appendChild(warning);
   }
 
-  if (Number.isSafeInteger(result.calculatedStock)) {
-    const stockInfo = document.createElement("div");
-    stockInfo.className = "sheet-preview-check";
-    stockInfo.textContent = "STOCK dihitung dari saldo akhir di catatan: BR + PT + HP + OR + QRIS ANDI + QRIS MINERA + QRIS OASIS = " +
-      formatSheetAmount(result.calculatedStock) + ". Tanda '-' dihitung 0.";
-    sheetImportPreview.appendChild(stockInfo);
+  if (plan.hasAllQrisDetails && plan.totalQris?.kind === "number") {
+    const check = document.createElement("div");
+    check.className = plan.detailTotal === plan.totalQris.value ? "sheet-preview-check" : "sheet-preview-warning";
+    check.textContent = "Cek QRIS: rincian " + formatSheetAmount(plan.detailTotal) +
+      " | total Sheets " + formatSheetAmount(plan.totalQris.value) +
+      (plan.detailTotal === plan.totalQris.value ? " — cocok." : " — TIDAK COCOK.");
+    sheetImportPreview.appendChild(check);
+  }
+
+  if (plan.stockFromSheet?.kind === "number" && Number.isSafeInteger(result.calculatedStock)) {
+    const check = document.createElement("div");
+    check.className = plan.stockFromSheet.value === result.calculatedStock ? "sheet-preview-check" : "sheet-preview-warning";
+    check.textContent = "Cek STOCK: hitung otomatis " + formatSheetAmount(result.calculatedStock) +
+      " | Google Sheets " + formatSheetAmount(plan.stockFromSheet.value) +
+      (plan.stockFromSheet.value === result.calculatedStock ? " — cocok." : " — TIDAK COCOK.");
+    sheetImportPreview.appendChild(check);
   }
 
   if (result.errors.length) {
     const warning = document.createElement("div");
     warning.className = "sheet-preview-warning";
-    warning.textContent = "Belum bisa diterapkan: " + result.errors.join(" ");
+    warning.textContent = "Import belum aman diterapkan: " + result.errors.join(" ");
     sheetImportPreview.appendChild(warning);
   }
 
-  if (plan.totalQris !== undefined && plan.hasAllQrisDetails) {
-    const check = document.createElement("div");
-    check.className = plan.totalQris === plan.detailTotal ? "sheet-preview-check" : "sheet-preview-warning";
-    check.textContent = "Cek total QRIS: " + formatSheetAmount(plan.detailTotal) +
-      " (total di Sheets: " + formatSheetAmount(plan.totalQris) + ")" +
-      (plan.totalQris === plan.detailTotal ? " — cocok." : " — TIDAK COCOK, periksa sumber data.");
-    sheetImportPreview.appendChild(check);
-  } else if (plan.totalQris !== undefined) {
-    const check = document.createElement("div");
-    check.className = "sheet-preview-check";
-    check.textContent = "Total QRIS di Sheets: " + formatSheetAmount(plan.totalQris) +
-      ". Salin semua rincian QRIS agar totalnya bisa diperiksa.";
-    sheetImportPreview.appendChild(check);
+  if (result.warnings.length) {
+    const warning = document.createElement("div");
+    warning.className = "sheet-preview-warning";
+    warning.textContent = result.warnings.join(" ");
+    sheetImportPreview.appendChild(warning);
   }
 
   if (plan.conflicts.length) {
     const warning = document.createElement("div");
     warning.className = "sheet-preview-warning";
-    warning.textContent = "Ada label sumber dengan nominal berbeda/duplikat: " + plan.conflicts.join(", ") + ". Perbaiki salinan sebelum menerapkan.";
+    warning.textContent = "Ada label sumber dengan nominal berbeda/duplikat: " + plan.conflicts.join(", ") + ". Periksa salinan sebelum menerapkan.";
     sheetImportPreview.appendChild(warning);
   }
 
   const statusParts = [];
-  statusParts.push(plan.updates.length + " data sumber siap dipetakan.");
+  statusParts.push(plan.updates.length + " hasil sumber siap dipetakan.");
   if (!isSo188) statusParts.push("Tab SO188 belum aktif.");
-  if (result.errors.length) statusParts.push("Saldo di catatan perlu diperiksa.");
-  setSheetImportStatus(statusParts.join(" "), isSo188 && !result.errors.length ? "success" : "error");
+  if (plan.missingCore.length) statusParts.push("Data saldo wajib belum lengkap.");
+  if (result.errors.length) statusParts.push("Perlu periksa ketidaksesuaian.");
+  if (!result.errors.length && !plan.missingCore.length) statusParts.push("Preview siap diterapkan.");
+  setSheetImportStatus(statusParts.join(" "), isSo188 && !result.errors.length && !plan.missingCore.length && !plan.conflicts.length ? "success" : "error");
 
-  applySheetImportBtn.disabled = !isSo188 || !plan.updates.length || plan.conflicts.length > 0 ||
-    result.errors.length > 0 ||
-    (Number.isSafeInteger(plan.totalQris) && plan.hasAllQrisDetails && plan.totalQris !== plan.detailTotal);
+  applySheetImportBtn.disabled = !isSo188 ||
+    !plan.updates.length ||
+    plan.missingCore.length > 0 ||
+    plan.conflicts.length > 0 ||
+    result.errors.length > 0;
 }
 
 async function readSheetClipboard() {
@@ -1439,7 +1713,7 @@ async function readSheetClipboard() {
   try {
     const clipboardText = await navigator.clipboard.readText();
     if (!clipboardText.trim()) {
-      setSheetImportStatus("Clipboard kosong. Salin tabel di Google Sheets dahulu, lalu tekan Ctrl + V.", "error");
+      setSheetImportStatus("Clipboard kosong. Salin tabel Google Sheets dahulu, lalu tekan Ctrl + V.", "error");
       sheetImportInput.focus();
       return;
     }
@@ -1463,26 +1737,23 @@ function applySheetImport() {
     return;
   }
 
-  if (!/\bSO188\b/i.test(editor.value)) {
+  if (!/\\bSO188\\b/i.test(editor.value)) {
     setSheetImportStatus("Buka tab SO188 terlebih dahulu.", "error");
     return;
   }
 
-  // Recalculate against the latest editor content immediately before applying.
   const result = buildSheetImportResult(editor.value, plan);
   if (result.errors.length) {
     setSheetImportStatus("Import dibatalkan agar saldo tidak salah: " + result.errors.join(" "), "error");
     return;
   }
 
-  editor.value = result.lines.join("\n");
+  editor.value = result.lines.join("\\n");
   editor.dispatchEvent(new Event("input", { bubbles: true }));
   closeSheetImport();
 
-  showToast("Import berhasil. STOCK dihitung dari seluruh saldo akhir: " +
-    formatSheetAmount(result.calculatedStock));
+  showToast("Import SO188 berhasil. STOCK: " + formatSheetAmount(result.calculatedStock));
 }
-
 /* ===== EVENTS ===== */
 document.querySelectorAll(".menu-btn").forEach(btn => {
   btn.addEventListener("click", e => {
