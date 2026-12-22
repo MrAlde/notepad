@@ -1609,7 +1609,7 @@ function buildSheetImportResult(noteText, plan) {
   // When the copied sheet includes INJECT rows but no non-zero transaction,
   // remove any stale INJECT line from UANG MASUK entirely.
   const hasInjectUpdate = plan.updates.some(item => item.section === "income");
-  if (plan.injectSeen && !hasInjectUpdate) {
+  if (!hasInjectUpdate) {
     const income = sectionRange("UANG MASUK");
     if (income) {
       for (let i = income.end - 1; i > income.start; i--) {
