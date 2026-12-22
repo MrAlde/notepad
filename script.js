@@ -1276,9 +1276,14 @@ function parseSheetImport(raw) {
     if (firstIndex < 0) continue;
 
     const label = cleanedCells[firstIndex];
-    const amountCell = cleanedCells.slice(firstIndex + 1).reverse().find(cell => cell !== "") || "";
     const field = aliases.get(normalizeSheetLabel(label)) || getBonusSheetField(label);
     if (!field) continue;
+
+    // Bonus values are in the cell immediately to the right of the label (AS -> AT).
+    // Do not read an unrelated populated cell farther to the right on the copied row.
+    const amountCell = field.startsWith("bonus")
+      ? (cleanedCells[firstIndex + 1] || "")
+      : (cleanedCells.slice(firstIndex + 1).reverse().find(cell => cell !== "") || "");
 
     if (field.startsWith("bonus")) {
       const idMatch = label.match(/\/\s*(\d+)\s*ID\b/i);
@@ -1405,19 +1410,23 @@ function parseSheetImport(raw) {
     { key: "bonusTarikReff", target: "TARIK REFF / ID", displayLabel: "TARIK REFF" }
   ];
 
+  const hasBonusSnapshot = bonusDefinitions.some(bonus =>
+    Array.isArray(occurrences[bonus.key]) && occurrences[bonus.key].length > 0
+  );
+
+  // A copied bonus section represents one complete day's snapshot.
+  // If a category is absent or blank, clear its previous ID count and amount.
   for (const bonus of bonusDefinitions) {
-    const bonusValue = values[bonus.key];
-    const bonusWasCopied = Array.isArray(occurrences[bonus.key]) && occurrences[bonus.key].length > 0;
-    if (bonusWasCopied && ["number", "dash", "blank"].includes(bonusValue?.kind)) {
-      updates.push({
-        target: bonus.target,
-        displayLabel: bonus.displayLabel,
-        count: Number.isSafeInteger(bonusCounts[bonus.key]) ? bonusCounts[bonus.key] : null,
-        value: bonusValue,
-        source: "Google Sheets",
-        section: "bonus"
-      });
-    }
+    if (!hasBonusSnapshot) continue;
+    const bonusValue = values[bonus.key] || { kind: "blank", value: null, raw: "" };
+    updates.push({
+      target: bonus.target,
+      displayLabel: bonus.displayLabel,
+      count: Number.isSafeInteger(bonusCounts[bonus.key]) ? bonusCounts[bonus.key] : null,
+      value: bonusValue,
+      source: "Google Sheets",
+      section: "bonus"
+    });
   }
 
   // Only create an income row when there is an actual non-zero transaction.
