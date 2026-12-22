@@ -88,6 +88,7 @@
       <button class="tool-btn" id="toolbarSave">Save</button>
       <button class="tool-btn" id="importSheetsBtn" title="Perbarui hasil SO188 dari Google Sheets">▦ Import SO188</button>
       <button class="tool-btn" id="bwNxsImportBtn" title="Buat hasil BW NXS dari Google Sheets">▦ Import BW NXS</button>
+      <button class="tool-btn" id="hbNxsImportBtn" title="Buat hasil HB NXS dari Google Sheets">▦ Import HB NXS</button>
       <button class="tool-btn" id="libraryBtn">▣ Catatan</button>
       <button class="tool-btn cloud-btn" id="cloudBtn"><span class="cloud-dot"></span> Cloud</button>
 
@@ -284,11 +285,45 @@
       </div>
     </div>
 
+
+    <div class="modal-backdrop sheet-import-backdrop" id="hbNxsImportModal" aria-hidden="true">
+      <div class="modal sheet-import-modal" role="dialog" aria-modal="true" aria-labelledby="hbNxsImportTitle">
+        <div class="cloud-modal-head">
+          <div>
+            <h2 id="hbNxsImportTitle">Import Hasil HB NXS</h2>
+            <p>Salin seluruh tabel Google Sheets satu kali, lalu tempel untuk membuat hasil HB NXS.</p>
+          </div>
+          <button class="drawer-close" id="closeHbNxsImportBtn" title="Tutup">×</button>
+        </div>
+
+        <div class="sheet-import-help">
+          Format HB NXS memakai satu spasi sebelum titik dua. Hanya kategori sesuai contoh HB NXS yang ditampilkan; Coin Panel dan rincian per bank diabaikan.
+        </div>
+
+        <div class="sheet-import-paste-row">
+          <button class="tool-btn" id="pasteHbNxsClipboardBtn" type="button">⧉ Tempel dari Clipboard</button>
+          <span>atau klik kotak lalu tekan Ctrl + V</span>
+        </div>
+
+        <textarea class="sheet-import-input" id="hbNxsImportInput" rows="8" spellcheck="false" placeholder="Tempel seluruh hasil Google Sheets di sini satu kali..."></textarea>
+
+        <div class="sheet-import-preview" id="hbNxsImportPreview">
+          <div class="sheet-preview-empty">Preview hasil HB NXS akan muncul setelah data ditempel.</div>
+        </div>
+
+        <div class="auth-status" id="hbNxsImportStatus" aria-live="polite"></div>
+        <div class="auth-actions">
+          <button class="tool-btn" id="cancelHbNxsImportBtn" type="button">Batal</button>
+          <button class="tool-btn primary" id="applyHbNxsImportBtn" type="button" disabled>Terapkan ke HB NXS</button>
+        </div>
+      </div>
+    </div>
+
     <div class="toast" id="toast"></div>
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="config.js"></script>
-  <script src="script.js?v=20261223-bw-nxs-align2"></script>
+  <script src="script.js?v=20261223-hb-nxs-import"></script>
 </body>
 </html>
