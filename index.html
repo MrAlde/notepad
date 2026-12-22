@@ -86,6 +86,7 @@
       <button class="tool-btn primary" id="toolbarNew">＋ New</button>
       <button class="tool-btn" id="toolbarOpen">Open</button>
       <button class="tool-btn" id="toolbarSave">Save</button>
+      <button class="tool-btn" id="importSheetsBtn" title="Perbarui nominal SO188 dari Google Sheets">▦ Import Sheets</button>
       <button class="tool-btn" id="libraryBtn">▣ Catatan</button>
       <button class="tool-btn cloud-btn" id="cloudBtn"><span class="cloud-dot"></span> Cloud</button>
 
@@ -211,6 +212,39 @@
             <button class="tool-btn primary" id="syncNowBtn">Sinkronkan Sekarang</button>
             <button class="tool-btn" id="signOutBtn">Keluar</button>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-backdrop sheet-import-backdrop" id="sheetImportModal" aria-hidden="true">
+      <div class="modal sheet-import-modal" role="dialog" aria-modal="true" aria-labelledby="sheetImportTitle">
+        <div class="cloud-modal-head">
+          <div>
+            <h2 id="sheetImportTitle">Import Google Sheets</h2>
+            <p>Salin tabel dari Google Sheets, lalu tempel untuk memperbarui nominal di tab SO188.</p>
+          </div>
+          <button class="drawer-close" id="closeSheetImportBtn" title="Tutup">×</button>
+        </div>
+
+        <div class="sheet-import-help">
+          Hanya angka pada baris yang cocok yang akan diperbarui. Isi catatan lainnya tetap dipertahankan.
+        </div>
+
+        <div class="sheet-import-paste-row">
+          <button class="tool-btn" id="pasteSheetClipboardBtn" type="button">⧉ Tempel dari Clipboard</button>
+          <span>atau klik kotak lalu tekan Ctrl + V</span>
+        </div>
+
+        <textarea class="sheet-import-input" id="sheetImportInput" rows="8" spellcheck="false" placeholder="Tempel data Google Sheets di sini...&#10;SMCS NST - ANDI    10,696&#10;MINERAPAY    28,525&#10;OASIS    27,689&#10;OASIS WD    4,043"></textarea>
+
+        <div class="sheet-import-preview" id="sheetImportPreview">
+          <div class="sheet-preview-empty">Preview akan muncul setelah data ditempel.</div>
+        </div>
+
+        <div class="auth-status" id="sheetImportStatus" aria-live="polite"></div>
+        <div class="auth-actions">
+          <button class="tool-btn" id="cancelSheetImportBtn" type="button">Batal</button>
+          <button class="tool-btn primary" id="applySheetImportBtn" type="button" disabled>Terapkan ke SO188</button>
         </div>
       </div>
     </div>
