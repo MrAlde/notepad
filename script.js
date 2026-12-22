@@ -1102,10 +1102,10 @@ function closeCloud() {
 /* ===== GOOGLE SHEETS IMPORT ===== */
 function normalizeSheetLabel(value) {
   return String(value || "")
-    .replace(/^\\uFEFF/, "")
-    .replace(/\\u00a0/g, " ")
+    .replace(/^\uFEFF/, "")
+    .replace(/\u00a0/g, " ")
     .normalize("NFD")
-    .replace(/[\\u0300-\\u036f]/g, "")
+    .replace(/[\u0300-\u036f]/g, "")
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, "");
 }
@@ -1115,7 +1115,7 @@ function cleanSheetCell(value) {
     .replace(/&#x20;/gi, " ")
     .replace(/&nbsp;/gi, " ")
     .replace(/<[^>]*>/g, "")
-    .replace(/\\*\\*/g, "")
+    .replace(/\*\*/g, "")
     .trim();
 }
 
@@ -1124,8 +1124,8 @@ function parseSheetAmountInfo(value) {
   if (!raw) return { kind: "blank", value: null, raw: "" };
   if (/^[-—–−]+$/.test(raw)) return { kind: "dash", value: 0, raw: "-" };
 
-  const negative = /^\\s*-/.test(raw) || /^\\(.*\\)$/.test(raw);
-  const digits = raw.replace(/[^\\d]/g, "");
+  const negative = /^\s*-/.test(raw) || /^\(.*\)$/.test(raw);
+  const digits = raw.replace(/[^\d]/g, "");
   if (!digits) return { kind: "invalid", value: null, raw };
   const amount = Number(digits);
   if (!Number.isSafeInteger(amount)) return { kind: "invalid", value: null, raw };
@@ -1151,7 +1151,7 @@ function formatSheetValue(info, includePlus = false) {
 
 function parseSheetDate(value) {
   const raw = cleanSheetCell(value);
-  const match = raw.match(/\\b(\\d{1,2})[-/ ]([A-Za-z]{3,9})[-/ ](\\d{2,4})\\b/);
+  const match = raw.match(/\b(\d{1,2})[-/ ]([A-Za-z]{3,9})[-/ ](\d{2,4})\b/);
   if (!match) return null;
 
   const monthNames = {
@@ -1228,17 +1228,17 @@ function parseSheetImport(raw) {
   const conflicts = [];
   let date = null;
 
-  const lines = String(raw || "").replace(/\\r/g, "").split("\\n");
+  const lines = String(raw || "").replace(/\r/g, "").split("\n");
   for (const line of lines) {
     if (!line.trim()) continue;
 
     let cells;
-    if (line.includes("\\t")) {
-      cells = line.split("\\t");
+    if (line.includes("\t")) {
+      cells = line.split("\t");
     } else if (line.includes("|")) {
       cells = line.split("|").slice(1, -1);
     } else {
-      const match = line.trim().match(/^(.+?)\\s*(?:[:：]|\\s{2,})\\s*(.*?)$/);
+      const match = line.trim().match(/^(.+?)\s*(?:[:：]|\s{2,})\s*(.*?)$/);
       cells = match ? [match[1], match[2]] : [line.trim()];
     }
 
@@ -1353,14 +1353,14 @@ function parseSheetImport(raw) {
 }
 
 function buildSheetImportResult(noteText, plan) {
-  const lines = String(noteText || "").split(/\\r?\\n/);
+  const lines = String(noteText || "").split(/\r?\n/);
   const errors = [];
   const warnings = [];
   const applied = [];
   const sectionTotals = {};
 
   function lineMatch(line) {
-    return String(line || "").match(/^(\\s*)([^:]+?)(\\s*:\\s*)(.*)$/);
+    return String(line || "").match(/^(\s*)([^:]+?)(\s*:\s*)(.*)$/);
   }
 
   function findLabelIndexes(label, startIndex = 0, endIndex = lines.length) {
@@ -1417,9 +1417,9 @@ function buildSheetImportResult(noteText, plan) {
 
   // Update the report date when the source contains a readable date.
   if (plan.date) {
-    const dateIndex = lines.findIndex(line => /^\\s*TGL\\s+/i.test(line));
+    const dateIndex = lines.findIndex(line => /^\s*TGL\s+/i.test(line));
     if (dateIndex >= 0) {
-      lines[dateIndex] = lines[dateIndex].replace(/^(\\s*TGL\\s+).*$/i, "$1" + plan.date);
+      lines[dateIndex] = lines[dateIndex].replace(/^(\s*TGL\s+).*$/i, "$1" + plan.date);
       applied.push("TGL");
     } else {
       warnings.push("Baris TGL tidak ditemukan; tanggal tidak diubah.");
@@ -1548,7 +1548,7 @@ function openSheetImport() {
   sheetImportPreview.innerHTML = '<div class="sheet-preview-empty">Tempel hasil salinan Google Sheets untuk melihat preview SO188.</div>';
   applySheetImportBtn.disabled = true;
 
-  const isSo188 = /\\bSO188\\b/i.test(editor.value);
+  const isSo188 = /\bSO188\b/i.test(editor.value);
   setSheetImportStatus(
     isSo188
       ? "Tab SO188 terdeteksi. Salin seluruh tabel hasil Google Sheets, lalu tempel satu kali."
@@ -1584,7 +1584,7 @@ function renderSheetImportPreview() {
   const plan = parseSheetImport(raw);
   sheetImportPlan = plan;
 
-  const isSo188 = /\\bSO188\\b/i.test(editor.value);
+  const isSo188 = /\bSO188\b/i.test(editor.value);
   const result = buildSheetImportResult(editor.value, plan);
 
   const heading = document.createElement("div");
@@ -1737,7 +1737,7 @@ function applySheetImport() {
     return;
   }
 
-  if (!/\\bSO188\\b/i.test(editor.value)) {
+  if (!/\bSO188\b/i.test(editor.value)) {
     setSheetImportStatus("Buka tab SO188 terlebih dahulu.", "error");
     return;
   }
@@ -1748,7 +1748,7 @@ function applySheetImport() {
     return;
   }
 
-  editor.value = result.lines.join("\\n");
+  editor.value = result.lines.join("\n");
   editor.dispatchEvent(new Event("input", { bubbles: true }));
   closeSheetImport();
 
