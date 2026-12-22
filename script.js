@@ -1406,12 +1406,14 @@ function parseSheetImport(raw) {
   ];
 
   for (const bonus of bonusDefinitions) {
-    if (valid(bonus.key)) {
+    const bonusValue = values[bonus.key];
+    const bonusWasCopied = Array.isArray(occurrences[bonus.key]) && occurrences[bonus.key].length > 0;
+    if (bonusWasCopied && ["number", "dash", "blank"].includes(bonusValue?.kind)) {
       updates.push({
         target: bonus.target,
         displayLabel: bonus.displayLabel,
         count: Number.isSafeInteger(bonusCounts[bonus.key]) ? bonusCounts[bonus.key] : null,
-        value: values[bonus.key],
+        value: bonusValue,
         source: "Google Sheets",
         section: "bonus"
       });
@@ -1499,8 +1501,15 @@ function buildSheetImportResult(noteText, plan) {
   }
 
   function bonusBaseKey(line) {
-    const beforeValue = String(line || "").split(":")[0];
-    return normalizeSheetLabel(beforeValue).replace(/\d+ID$/, "ID");
+    const beforeValue = String(line || "").split(":")[0].trim();
+    const slashIndex = beforeValue.lastIndexOf("/");
+    if (slashIndex >= 0) {
+      const suffix = beforeValue.slice(slashIndex + 1).trim();
+      if (/^\d+\s*ID$/i.test(suffix)) {
+        return normalizeSheetLabel(beforeValue.slice(0, slashIndex + 1) + "ID");
+      }
+    }
+    return normalizeSheetLabel(beforeValue);
   }
 
   function replaceBonus(item) {
@@ -1518,7 +1527,10 @@ function buildSheetImportResult(noteText, plan) {
     }
 
     const countText = Number.isSafeInteger(item.count) ? item.count + " ID" : "ID";
-    lines[indexes[0]] = item.displayLabel + " / " + countText + " : " + formatSheetValue(item.value);
+    const bonusLabel = item.displayLabel + " / " + countText;
+    lines[indexes[0]] = item.value?.kind === "blank"
+      ? bonusLabel
+      : bonusLabel + " : " + formatSheetValue(item.value);
     applied.push(item.target);
     return true;
   }
@@ -1717,13 +1729,15 @@ function buildSheetImportResult(noteText, plan) {
       rows.push({
         index: i,
         label: match ? match[2].trim() : trimmed,
-        value: match ? match[4].trim() : "-"
+        value: match ? match[4].trim() : null
       });
     }
     if (!rows.length) return;
     const width = Math.max(...rows.map(row => row.label.length));
     for (const row of rows) {
-      lines[row.index] = row.label.padEnd(width) + " : " + row.value;
+      lines[row.index] = row.value === null
+        ? row.label
+        : row.label.padEnd(width) + " : " + row.value;
     }
   }
 
@@ -1824,7 +1838,9 @@ function renderSheetImportPreview() {
     label: item.section === "bonus"
       ? item.displayLabel + " / " + (Number.isSafeInteger(item.count) ? item.count + " ID" : "ID")
       : item.target,
-    value: item.value,
+    value: item.section === "bonus" && item.value?.kind === "blank"
+      ? { kind: "text", text: "Kosong — hapus nilai lama" }
+      : item.value,
     source: item.source
   }));
 
