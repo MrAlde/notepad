@@ -464,11 +464,12 @@ async function deleteNote(id) {
 }
 
 function openLibrary() {
+  // Always open the notes library with a clean search field.
+  librarySearch.value = "";
   renderLibrary();
   libraryDrawer.classList.add("show");
   drawerBackdrop.classList.add("show");
   libraryDrawer.setAttribute("aria-hidden", "false");
-  setTimeout(() => librarySearch.focus(), 100);
 }
 
 function closeLibrary() {
