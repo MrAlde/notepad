@@ -222,12 +222,23 @@ function loadActiveNote() {
       activeNoteId = notes[0].id;
       note = notes[0];
     } else {
-      newDocument();
+      // An empty library is a valid state. Never create a note automatically.
+      activeNoteId = null;
+      editor.value = "";
+      editor.disabled = true;
+      syncEditorTypography();
+      fileNameEl.textContent = "Belum ada catatan";
+      document.title = "NOTE KENZO";
+      updateStats();
+      saveStatus.innerHTML = '<span class="status-dot"></span> Belum ada catatan';
+      persistLocal();
+      if (findbar.classList.contains("show")) refreshFind();
       return;
     }
   }
 
   note.open = true;
+  editor.disabled = false;
   editor.value = note.content || "";
   syncEditorTypography();
   fileNameEl.textContent = displayName(note.filename);
@@ -309,8 +320,8 @@ function closeTab(id) {
   renderTabs();
   renderLibrary();
 
-  if (!activeNoteId) newDocument();
-  else loadActiveNote();
+  // Closing the last open tab leaves the editor empty; it does not create a note.
+  loadActiveNote();
 
   if (currentUser) syncNoteToCloud(note);
 }
@@ -457,8 +468,8 @@ async function deleteNote(id) {
   renderTabs();
   renderLibrary();
 
-  if (!notes.length) newDocument();
-  else loadActiveNote();
+  // Deleting the last note leaves an empty library until the user creates one.
+  loadActiveNote();
 
   showToast("Catatan dihapus");
 }
@@ -886,7 +897,8 @@ async function syncAll() {
     persistLocal();
     renderTabs();
     renderLibrary();
-    if (activeNoteId) loadActiveNote();
+    // Also refresh the empty state when the cloud account has no notes.
+    loadActiveNote();
 
     showToast("Cloud sinkron");
   } catch (err) {
@@ -3097,23 +3109,12 @@ function loadState() {
 
   migrateOldTabsOnce();
 
-  if (!notes.length) {
-    notes = [{
-      id: uid(),
-      cloudId: null,
-      filename: "Untitled.txt",
-      content: "",
-      savedSnapshot: "",
-      open: true,
-      createdAt: nowIso(),
-      updatedAt: nowIso()
-    }];
-  }
-
+  // Do not seed a blank "Untitled" note on startup.
+  // Cloud notes are fetched by initSupabase() after the local state is loaded.
   const storedActive = localStorage.getItem(STORAGE.active);
   activeNoteId = notes.some(n => n.id === storedActive)
     ? storedActive
-    : (getOpenNotes()[0]?.id || notes[0].id);
+    : (getOpenNotes()[0]?.id || notes[0]?.id || null);
 
   const font = localStorage.getItem(STORAGE.font) || "system";
   const size = parseInt(localStorage.getItem(STORAGE.size) || "16", 10);
