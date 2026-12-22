@@ -62,6 +62,16 @@ const sheetImportStatus = document.getElementById("sheetImportStatus");
 const applySheetImportBtn = document.getElementById("applySheetImportBtn");
 
 let sheetImportPlan = null;
+const bwNxsImportBtn = document.getElementById("bwNxsImportBtn");
+const bwNxsImportModal = document.getElementById("bwNxsImportModal");
+const closeBwNxsImportBtn = document.getElementById("closeBwNxsImportBtn");
+const cancelBwNxsImportBtn = document.getElementById("cancelBwNxsImportBtn");
+const pasteBwNxsClipboardBtn = document.getElementById("pasteBwNxsClipboardBtn");
+const bwNxsImportInput = document.getElementById("bwNxsImportInput");
+const bwNxsImportPreview = document.getElementById("bwNxsImportPreview");
+const bwNxsImportStatus = document.getElementById("bwNxsImportStatus");
+const applyBwNxsImportBtn = document.getElementById("applyBwNxsImportBtn");
+let bwNxsImportPlan = null;
 
 const STORAGE = {
   notes: "note_kenzo_v13_notes",
@@ -2042,6 +2052,380 @@ function applySheetImport() {
 
   showToast("Import SO188 berhasil. STOCK: " + formatSheetAmount(result.calculatedStock));
 }
+
+/* ===== BW NXS IMPORT (separate from SO188) ===== */
+function parseBwNxsImport(raw) {
+  const rows = [];
+  let date = null;
+  const lines = String(raw || "").replace(/\r/g, "").split("\n");
+
+  function parseBwDate(value) {
+    const text = cleanSheetCell(value);
+    const match = text.match(/\b(\d{1,2})[-/ ]([A-Za-z]{3,9})[-/ ](\d{2,4})\b/);
+    if (!match) return null;
+    const months = {
+      JAN:"Jan", JANUARY:"Jan", FEB:"Feb", FEBRUARY:"Feb",
+      MAR:"Mar", MARCH:"Mar", APR:"Apr", APRIL:"Apr",
+      MAY:"May", JUN:"Jun", JUNE:"Jun", JUL:"Jul", JULY:"Jul",
+      AUG:"Aug", AUGUST:"Aug", SEP:"Sep", SEPT:"Sep", SEPTEMBER:"Sep",
+      OCT:"Oct", OCTOBER:"Oct", NOV:"Nov", NOVEMBER:"Nov",
+      DEC:"Dec", DECEMBER:"Dec"
+    };
+    const month = months[match[2].toUpperCase()];
+    if (!month) return null;
+    const year = match[3].length === 2 ? "20" + match[3] : match[3];
+    return Number(match[1]) + " " + month + " " + year;
+  }
+
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    let cells;
+    if (line.includes("\t")) {
+      cells = line.split("\t");
+    } else if (line.includes("|")) {
+      cells = line.split("|").slice(1, -1);
+    } else {
+      const match = line.trim().match(/^(.+?)\s*:\s*(.*?)$/);
+      cells = match ? [match[1] + " : " + match[2], ""] : [line.trim()];
+    }
+
+    const cleaned = cells.map(cleanSheetCell);
+    if (!date) {
+      for (const cell of cleaned) {
+        date = parseBwDate(cell);
+        if (date) break;
+      }
+    }
+
+    const firstIndex = cleaned.findIndex(cell => cell !== "");
+    if (firstIndex < 0) continue;
+
+    const rawLabel = cleaned[firstIndex];
+    const colonIndex = rawLabel.indexOf(":");
+    const label = (colonIndex >= 0 ? rawLabel.slice(0, colonIndex) : rawLabel).trim();
+    const inline = colonIndex >= 0 ? rawLabel.slice(colonIndex + 1).trim() : "";
+    const adjacentValue = cleaned[firstIndex + 1] || "";
+    const valueRaw = adjacentValue || (/\bID\b/i.test(inline) ? "" : inline);
+
+    rows.push({ label, norm:normalizeSheetLabel(label), inline, valueRaw });
+  }
+
+  const findIndex = (label, start = 0, end = rows.length) => {
+    const target = normalizeSheetLabel(label);
+    for (let i = Math.max(0, start); i < Math.min(rows.length, end); i++) {
+      if (rows[i].norm === target) return i;
+    }
+    return -1;
+  };
+  const getRow = (label, start = 0, end = rows.length) => {
+    const index = findIndex(label, start, end);
+    return index < 0 ? null : rows[index];
+  };
+  const getValue = row => parseSheetAmountInfo(row ? row.valueRaw : "");
+
+  const errors = [];
+  const warnings = [];
+  if (!date) errors.push("Tanggal tidak terbaca dari Google Sheets.");
+
+  const stockIndex = findIndex("STOCK");
+  if (stockIndex < 0) errors.push("Baris STOCK tidak ditemukan.");
+
+  const balanceDefs = [
+    ["BR", "BR"], ["PT", "PT"], ["HP", "HP"], ["OR", "OR"],
+    ["QRIS ANDI", "QRIS ANDI"], ["QRIS OASIS", "QRIS OASIS"],
+    ["QRIS MINERAPAY", "QRIS MINERAPAY"], ["NEXUSPAY", "NEXUSPAY"]
+  ];
+  const balances = {};
+  for (const [key] of balanceDefs) {
+    const row = getRow(key, 0, stockIndex >= 0 ? stockIndex + 1 : rows.length);
+    const value = getValue(row);
+    balances[key] = value;
+    if (!row || !isUsableSheetAmount(value)) {
+      errors.push("Saldo " + key + " tidak terbaca atau tidak valid.");
+    }
+  }
+
+  // E WALLET is not printed in BW NXS, but it is included in the source STOCK balance.
+  const eWalletRow = getRow("E WALLET", 0, stockIndex >= 0 ? stockIndex + 1 : rows.length);
+  const eWalletValue = getValue(eWalletRow);
+  if (!eWalletRow || !isUsableSheetAmount(eWalletValue)) {
+    errors.push("Saldo E WALLET untuk pemeriksaan STOCK tidak terbaca atau tidak valid.");
+  }
+
+  const sheetStock = getValue(getRow("STOCK"));
+  let calculatedStock = 0;
+  const allStockPartsValid =
+    balanceDefs.every(([key]) => isUsableSheetAmount(balances[key])) &&
+    isUsableSheetAmount(eWalletValue);
+  if (allStockPartsValid) {
+    calculatedStock = balanceDefs.reduce((sum, [key]) =>
+      sum + (balances[key].kind === "number" ? balances[key].value : 0), 0) +
+      (eWalletValue.kind === "number" ? eWalletValue.value : 0);
+
+    if (!sheetStock || sheetStock.kind !== "number") {
+      errors.push("Nominal STOCK Google Sheets tidak terbaca.");
+    } else if (sheetStock.value !== calculatedStock) {
+      errors.push("STOCK hasil penjumlahan saldo (termasuk E WALLET) " +
+        formatSheetAmount(calculatedStock) + " berbeda dari STOCK Google Sheets " +
+        formatSheetAmount(sheetStock.value) + ".");
+    }
+  }
+
+  const bonusLabels = [
+    "BNS NEW MEMBER 100% SLOT", "BNS 20%", "BNS RUNGKAD CRM 50%",
+    "BNS NEW MEMBER TELE 100%", "KUPON MINGGUAN", "TO", "CB", "REFF"
+  ];
+  const bonusStartCandidates = bonusLabels
+    .map(label => findIndex(label, stockIndex >= 0 ? stockIndex + 1 : 0))
+    .filter(index => index >= 0);
+  const bonusStart = bonusStartCandidates.length ? Math.min(...bonusStartCandidates) : -1;
+  const expenseStart = findIndex("SETOR KE KAS FNC", bonusStart >= 0 ? bonusStart : 0);
+  const bonusEnd = expenseStart >= 0 ? expenseStart : rows.length;
+
+  const transactionStart = stockIndex >= 0 ? stockIndex + 1 : 0;
+  const transactionEnd = bonusStart >= 0 ? bonusStart : rows.length;
+  const transactionDefs = [
+    ["R", false], ["D", false], ["DP", false], ["WD", false],
+    ["TTL TRS", false], ["PA", false], ["TT", true], ["LP", true]
+  ];
+  const transactions = {};
+  for (const [label] of transactionDefs) {
+    const row = getRow(label, transactionStart, transactionEnd);
+    const value = getValue(row);
+    transactions[label] = value;
+    if (!row || !isUsableSheetAmount(value)) {
+      errors.push("Baris transaksi " + label + " tidak terbaca atau tidak valid.");
+    }
+  }
+
+  const bonuses = [];
+  for (const label of bonusLabels) {
+    const row = getRow(label, bonusStart >= 0 ? bonusStart : 0, bonusEnd);
+    if (!row) {
+      errors.push("Baris bonus " + label + " tidak ditemukan.");
+      bonuses.push({label,value:{kind:"blank",value:null,raw:""},count:null});
+      continue;
+    }
+    const countMatch = row.inline.match(/\b(\d+)\s*ID\b/i);
+    const count = countMatch ? Number(countMatch[1]) : null;
+    const value = getValue(row);
+    if (value.kind === "invalid") errors.push("Nominal bonus " + label + " tidak valid.");
+    bonuses.push({label,value,count});
+  }
+
+  const expenseDefs = [
+    "FEE NXSPAY", "BIAYA TTX WD NXSPAY", "BIAYA TTX BANK",
+    "BIAYA ADM BANK", "BIAYA TOP UP NSXPAY", "BIAYA TTX DP NXSPAY"
+  ];
+  const expenseEnd = findIndex("TTL DP", expenseStart >= 0 ? expenseStart : 0);
+  const expenseRows = [];
+  for (const label of expenseDefs) {
+    const row = getRow(label, expenseStart >= 0 ? expenseStart : 0,
+      expenseEnd >= 0 ? expenseEnd : rows.length);
+    if (!row) {
+      errors.push("Baris " + label + " tidak ditemukan di ringkasan UANG KELUAR.");
+      continue;
+    }
+    const value = getValue(row);
+    if (value.kind === "invalid") {
+      errors.push("Nominal " + label + " tidak valid.");
+      continue;
+    }
+    if (value.kind === "number" && value.value !== 0) expenseRows.push({label,value:value.value});
+  }
+  expenseRows.sort((a,b) => b.value - a.value);
+
+  const injectRow = getRow("INJECT DR KAS FNC",
+    expenseStart >= 0 ? expenseStart : 0,
+    expenseEnd >= 0 ? expenseEnd : rows.length);
+  if (!injectRow) errors.push("Baris INJECT DR KAS FNC tidak ditemukan di ringkasan.");
+  const injectValue = getValue(injectRow);
+  if (injectValue.kind === "invalid") errors.push("Nominal INJECT DR KAS FNC tidak valid.");
+
+  const postExpenseStart = expenseEnd >= 0 ? expenseEnd : 0;
+  const postExpenseValues = {};
+  for (const label of ["TTL DP","TTL WD","SELISIH","CROSS"]) {
+    const row = getRow(label, postExpenseStart);
+    const value = getValue(row);
+    postExpenseValues[label] = value;
+    if (!row || !isUsableSheetAmount(value)) {
+      errors.push("Baris " + label + " tidak terbaca atau tidak valid.");
+    }
+  }
+
+  const formatValue = (value, signed = false) => {
+    if (!value || value.kind === "blank" || value.kind === "invalid") return "";
+    if (value.kind === "dash") return "-";
+    if (signed) return (value.value < 0 ? "- " : "+ ") + formatSheetAmount(Math.abs(value.value));
+    return formatSheetAmount(value.value);
+  };
+  const formatBlankDash = value => value?.kind === "dash" ? "" : formatValue(value);
+  const formatLine = (label, value) => value ? label + " : " + value : label + " :";
+  const formatBonus = item => {
+    const amount = formatValue(item.value);
+    const count = Number.isSafeInteger(item.count) ? item.count + " ID" : "";
+    if (!amount && !count) return item.label + " :";
+    if (!amount && count) return item.label + " : / " + count;
+    return item.label + " : " + amount + (count ? " / " + count : "");
+  };
+
+  const totalExpenses = expenseRows.reduce((sum,item) => sum + item.value,0);
+  const totalIncome = injectValue.kind === "number" ? injectValue.value : 0;
+  const incomeLine = injectValue.kind === "number" && injectValue.value !== 0
+    ? "INJECT DR KAS FNC : " + formatValue(injectValue) : "";
+
+  const output = [
+    "BW NXS",
+    date || "",
+    "----------",
+    formatLine("STOCK", sheetStock.kind === "number" ? formatSheetAmount(sheetStock.value) : ""),
+    ...balanceDefs.map(([key,label]) => formatLine(label,formatValue(balances[key]))),
+    "",
+    ...transactionDefs.slice(0,6).map(([label]) => formatLine(label,formatValue(transactions[label]))),
+    "",
+    formatLine("TT",formatValue(transactions.TT,true)),
+    formatLine("LP",formatValue(transactions.LP,true)),
+    "",
+    ...bonuses.map(formatBonus),
+    "",
+    formatLine("TTL DP",formatValue(postExpenseValues["TTL DP"])),
+    formatLine("TTL WD",formatValue(postExpenseValues["TTL WD"])),
+    "",
+    formatLine("SELISIH",formatBlankDash(postExpenseValues.SELISIH)),
+    formatLine("CROSS",formatBlankDash(postExpenseValues.CROSS)),
+    "",
+    "UANG KELUAR :",
+    ...expenseRows.map(item => formatLine(item.label,formatSheetAmount(item.value))),
+    "",
+    formatLine("TOTAL",formatSheetAmount(totalExpenses)),
+    "",
+    "UANG MASUK :",
+    incomeLine,
+    "",
+    formatLine("TOTAL",formatSheetAmount(totalIncome))
+  ];
+
+  return {
+    date, output:output.join("\n"), errors, warnings:[],
+    balances, calculatedStock, sheetStock, transactions, bonuses,
+    expenseRows, totalExpenses, injectValue, totalIncome
+  };
+}
+
+function isBwNxsActiveNote() {
+  return /^\s*BW\s+NXS\b/i.test(editor.value || "");
+}
+
+function setBwNxsImportStatus(message = "", type = "info") {
+  if (!bwNxsImportStatus) return;
+  bwNxsImportStatus.textContent = message;
+  bwNxsImportStatus.className = "auth-status " + (message ? type : "");
+}
+
+function openBwNxsImport() {
+  bwNxsImportInput.value = "";
+  renderBwNxsImportPreview();
+  setBwNxsImportStatus(
+    isBwNxsActiveNote()
+      ? "Tempel seluruh tabel Google Sheets untuk membuat hasil BW NXS."
+      : "Buka catatan BW NXS terlebih dahulu. Baris pertama catatan harus bertuliskan BW NXS.",
+    isBwNxsActiveNote() ? "success" : "error"
+  );
+  bwNxsImportModal.classList.add("show");
+  bwNxsImportModal.setAttribute("aria-hidden","false");
+  bwNxsImportInput.focus();
+}
+
+function closeBwNxsImport() {
+  bwNxsImportModal.classList.remove("show");
+  bwNxsImportModal.setAttribute("aria-hidden","true");
+}
+
+function renderBwNxsImportPreview() {
+  const raw = bwNxsImportInput.value.trim();
+  bwNxsImportPreview.replaceChildren();
+  bwNxsImportPlan = null;
+  applyBwNxsImportBtn.disabled = true;
+
+  if (!raw) {
+    const empty = document.createElement("div");
+    empty.className = "sheet-preview-empty";
+    empty.textContent = "Preview hasil BW NXS akan muncul setelah data ditempel.";
+    bwNxsImportPreview.appendChild(empty);
+    return;
+  }
+
+  const plan = parseBwNxsImport(raw);
+  bwNxsImportPlan = plan;
+  const output = document.createElement("pre");
+  output.className = "bw-nxs-preview-output";
+  output.textContent = plan.output;
+  bwNxsImportPreview.appendChild(output);
+
+  if (plan.errors.length) {
+    const warning = document.createElement("div");
+    warning.className = "sheet-preview-warning";
+    warning.textContent = "Import belum aman diterapkan: " + plan.errors.join(" ");
+    bwNxsImportPreview.appendChild(warning);
+  }
+
+  const isBwNxs = isBwNxsActiveNote();
+  if (!isBwNxs) {
+    const warning = document.createElement("div");
+    warning.className = "sheet-preview-warning";
+    warning.textContent = "Buka catatan BW NXS terlebih dahulu. Hasil tidak akan diterapkan ke tab lain.";
+    bwNxsImportPreview.appendChild(warning);
+  }
+
+  setBwNxsImportStatus(
+    plan.errors.length
+      ? "Periksa data sumber. Import belum bisa diterapkan."
+      : (isBwNxs ? "Preview siap. Periksa hasil sebelum menerapkan." : "Tab BW NXS belum aktif."),
+    plan.errors.length || !isBwNxs ? "error" : "success"
+  );
+  applyBwNxsImportBtn.disabled = !isBwNxs || plan.errors.length > 0;
+}
+
+async function readBwNxsClipboard() {
+  if (!navigator.clipboard || !navigator.clipboard.readText) {
+    setBwNxsImportStatus("Browser tidak mengizinkan baca clipboard. Klik kotak data lalu tekan Ctrl + V.","error");
+    bwNxsImportInput.focus();
+    return;
+  }
+  try {
+    const clipboardText = await navigator.clipboard.readText();
+    if (!clipboardText.trim()) {
+      setBwNxsImportStatus("Clipboard kosong. Salin tabel Google Sheets dahulu, lalu tekan Ctrl + V.","error");
+      bwNxsImportInput.focus();
+      return;
+    }
+    bwNxsImportInput.value = clipboardText;
+    renderBwNxsImportPreview();
+    setBwNxsImportStatus("Clipboard berhasil dibaca. Periksa preview sebelum menerapkan.","success");
+  } catch (error) {
+    console.warn("Clipboard read blocked:",error);
+    setBwNxsImportStatus("Akses clipboard ditolak browser. Klik kotak data lalu tekan Ctrl + V.","error");
+    bwNxsImportInput.focus();
+  }
+}
+
+function applyBwNxsImport() {
+  if (!bwNxsImportPlan) renderBwNxsImportPreview();
+  const plan = bwNxsImportPlan;
+  if (!plan || plan.errors.length || applyBwNxsImportBtn.disabled) {
+    setBwNxsImportStatus("Belum ada data BW NXS yang aman untuk diterapkan. Periksa preview.","error");
+    return;
+  }
+  if (!isBwNxsActiveNote()) {
+    setBwNxsImportStatus("Buka catatan BW NXS terlebih dahulu. Tab lain tidak diubah.","error");
+    return;
+  }
+  editor.value = plan.output;
+  editor.dispatchEvent(new Event("input",{bubbles:true}));
+  closeBwNxsImport();
+  showToast("Import BW NXS berhasil");
+}
+
 /* ===== EVENTS ===== */
 document.querySelectorAll(".menu-btn").forEach(btn => {
   btn.addEventListener("click", e => {
@@ -2122,6 +2506,15 @@ sheetImportModal.addEventListener("click", e => {
 sheetImportInput.addEventListener("input", renderSheetImportPreview);
 pasteSheetClipboardBtn.addEventListener("click", readSheetClipboard);
 applySheetImportBtn.addEventListener("click", applySheetImport);
+bwNxsImportBtn.addEventListener("click",openBwNxsImport);
+closeBwNxsImportBtn.addEventListener("click",closeBwNxsImport);
+cancelBwNxsImportBtn.addEventListener("click",closeBwNxsImport);
+bwNxsImportModal.addEventListener("click",e => {
+  if (e.target === bwNxsImportModal) closeBwNxsImport();
+});
+bwNxsImportInput.addEventListener("input",renderBwNxsImportPreview);
+pasteBwNxsClipboardBtn.addEventListener("click",readBwNxsClipboard);
+applyBwNxsImportBtn.addEventListener("click",applyBwNxsImport);
 
 libraryBtn.addEventListener("click", openLibrary);
 closeLibraryBtn.addEventListener("click", closeLibrary);
@@ -2203,6 +2596,7 @@ document.addEventListener("keydown", e => {
     if (libraryDrawer.classList.contains("show")) closeLibrary();
     if (cloudModal.classList.contains("show")) closeCloud();
     if (sheetImportModal.classList.contains("show")) closeSheetImport();
+    if (bwNxsImportModal.classList.contains("show")) closeBwNxsImport();
   }
 });
 
