@@ -181,6 +181,11 @@ function newDocument() {
   showToast("Catatan baru dibuat");
 }
 
+function syncEditorTypography() {
+  const isSo188 = /^\s*SO188(?:\s|$)/i.test(editor.value || "");
+  editor.classList.toggle("so188-aligned", isSo188);
+}
+
 function loadActiveNote() {
   let note = getActiveNote();
 
@@ -201,6 +206,7 @@ function loadActiveNote() {
 
   note.open = true;
   editor.value = note.content || "";
+  syncEditorTypography();
   fileNameEl.textContent = displayName(note.filename);
   document.title = "NOTE KENZO";
   updateStats();
@@ -1669,6 +1675,67 @@ function buildSheetImportResult(noteText, plan) {
   recalculateSectionTotal("UANG KELUAR");
   recalculateSectionTotal("UANG MASUK");
 
+  function alignRange(startIndex, endIndex) {
+    if (!Number.isInteger(startIndex) || !Number.isInteger(endIndex)) return;
+    const rows = [];
+    for (let i = Math.max(0, startIndex); i < Math.min(lines.length, endIndex); i++) {
+      const match = lineMatch(lines[i]);
+      if (match) rows.push({ index: i, label: match[2].trim(), value: match[4].trim() });
+    }
+    if (!rows.length) return;
+    const width = Math.max(...rows.map(row => row.label.length));
+    for (const row of rows) {
+      lines[row.index] = row.label.padEnd(width) + " : " + row.value;
+    }
+  }
+
+  function alignBonusRange(startIndex, endIndex) {
+    if (!Number.isInteger(startIndex) || !Number.isInteger(endIndex)) return;
+    const rows = [];
+    for (let i = Math.max(0, startIndex); i < Math.min(lines.length, endIndex); i++) {
+      const trimmed = String(lines[i] || "").trim();
+      if (!/^(?:B\.|TARIK\s+REFF\b)/i.test(trimmed)) continue;
+      const match = lineMatch(trimmed);
+      rows.push({
+        index: i,
+        label: match ? match[2].trim() : trimmed,
+        value: match ? match[4].trim() : "-"
+      });
+    }
+    if (!rows.length) return;
+    const width = Math.max(...rows.map(row => row.label.length));
+    for (const row of rows) {
+      lines[row.index] = row.label.padEnd(width) + " : " + row.value;
+    }
+  }
+
+  // Align colons independently in each logical SO188 block.
+  const stockIndex = findLabelIndexes("STOCK")[0];
+  const transactionIndex = findLabelIndexes("R")[0];
+  const bonusStart = lines.findIndex((line, index) =>
+    index > transactionIndex && /^(?:\s*B\.|\s*TARIK\s+REFF\b)/i.test(line)
+  );
+  const ttIndex = findLabelIndexes("TT")[0];
+  const lpIndex = findLabelIndexes("LP")[0];
+  const selisihIndex = findLabelIndexes("SELISIH")[0];
+  const expenseRangeForAlignment = sectionRange("UANG KELUAR");
+  const incomeRangeForAlignment = sectionRange("UANG MASUK");
+  const uangKeluarIndex = findHeadingIndex("UANG KELUAR");
+
+  alignRange(stockIndex, transactionIndex);
+  alignRange(transactionIndex, bonusStart >= 0 ? bonusStart : ttIndex);
+  if (bonusStart >= 0 && ttIndex > bonusStart) alignBonusRange(bonusStart, ttIndex);
+  alignRange(ttIndex, lpIndex + 1);
+  alignRange(lpIndex + 1, selisihIndex);
+  alignRange(selisihIndex, uangKeluarIndex);
+
+  if (expenseRangeForAlignment) {
+    alignRange(expenseRangeForAlignment.start + 1, expenseRangeForAlignment.total + 1);
+  }
+  if (incomeRangeForAlignment) {
+    alignRange(incomeRangeForAlignment.start + 1, incomeRangeForAlignment.total + 1);
+  }
+
   return {
     lines,
     errors,
@@ -1914,6 +1981,7 @@ document.querySelectorAll(".dropdown").forEach(d => d.addEventListener("click", 
 document.addEventListener("click", closeMenus);
 
 editor.addEventListener("input", () => {
+  syncEditorTypography();
   saveActiveEditorState();
   updateStats();
   updateSaveStatus();
