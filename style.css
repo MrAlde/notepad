@@ -432,6 +432,11 @@ button{color:inherit}
     inset 0 0 60px rgba(0,0,0,.09);
 }
 
+#editor.so188-aligned{
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  font-variant-ligatures:none;
+}
+
 #editor::placeholder{color:#4f5c6d}
 
 #editor::selection{
