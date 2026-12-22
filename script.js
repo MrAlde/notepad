@@ -1133,8 +1133,7 @@ function parseSheetImport(raw) {
     ["PT", "pt"],
     ["OR", "or"],
     ["QRIS", "totalQris"],
-    ["TQRIS", "totalQris"],
-    ["STOCK", "stock"]
+    ["TQRIS", "totalQris"]
   ]);
 
   const values = {};
@@ -1178,6 +1177,12 @@ function parseSheetImport(raw) {
     if (Number.isSafeInteger(value)) updates.push({ label, value, source });
   };
 
+  const detailKeys = ["qrisAndi", "qrisMinera", "oasis", "oasisWd"];
+  const hasAllQrisDetails = detailKeys.every(key => Number.isSafeInteger(values[key]));
+  const detailTotal = hasAllQrisDetails
+    ? values.qrisAndi + values.qrisMinera + values.oasis + values.oasisWd
+    : null;
+
   addUpdate("BR", values.br, "BR");
   addUpdate("PT", values.pt, "PT");
   addUpdate("OR", values.or, "OR");
@@ -1188,13 +1193,15 @@ function parseSheetImport(raw) {
     addUpdate("QRIS OASIS", values.oasis + values.oasisWd, "OASIS + OASIS WD");
   }
 
-  addUpdate("STOCK", values.stock, "STOCK");
-
-  const detailKeys = ["qrisAndi", "qrisMinera", "oasis", "oasisWd"];
-  const hasAllQrisDetails = detailKeys.every(key => Number.isSafeInteger(values[key]));
-  const detailTotal = hasAllQrisDetails
-    ? values.qrisAndi + values.qrisMinera + values.oasis + values.oasisWd
+  // STOCK is calculated from the component balances; any STOCK row pasted from Sheets is ignored.
+  const qrisForStock = hasAllQrisDetails ? detailTotal : values.totalQris;
+  const hasStockComponents = [values.br, values.pt, values.or, qrisForStock]
+    .every(Number.isSafeInteger);
+  const calculatedStock = hasStockComponents
+    ? values.br + values.pt + values.or + qrisForStock
     : null;
+
+  addUpdate("STOCK", calculatedStock, "BR + PT + OR + QRIS (otomatis)");
 
   return {
     values,
@@ -1203,6 +1210,8 @@ function parseSheetImport(raw) {
     detailTotal,
     totalQris: values.totalQris,
     hasAllQrisDetails,
+    hasStockComponents,
+    calculatedStock,
     hasOasisPair: Number.isSafeInteger(values.oasis) && Number.isSafeInteger(values.oasisWd)
   };
 }
@@ -1289,6 +1298,18 @@ function renderSheetImportPreview() {
     warning.className = "sheet-preview-warning";
     warning.textContent = "QRIS OASIS belum dihitung: pastikan baris OASIS dan OASIS WD sama-sama ikut disalin.";
     sheetImportPreview.appendChild(warning);
+  }
+
+  if (plan.hasStockComponents) {
+    const stockInfo = document.createElement("div");
+    stockInfo.className = "sheet-preview-check";
+    stockInfo.textContent = "STOCK dihitung otomatis: BR + PT + OR + QRIS = " + formatSheetAmount(plan.calculatedStock) + ". Baris STOCK dari Sheets diabaikan.";
+    sheetImportPreview.appendChild(stockInfo);
+  } else {
+    const stockWarning = document.createElement("div");
+    stockWarning.className = "sheet-preview-warning";
+    stockWarning.textContent = "STOCK belum bisa dihitung. Pastikan BR, PT, OR, dan total QRIS atau semua rincian QRIS ikut disalin.";
+    sheetImportPreview.appendChild(stockWarning);
   }
 
   if (plan.totalQris !== undefined && plan.hasAllQrisDetails) {
