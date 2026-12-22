@@ -1714,6 +1714,39 @@ function buildSheetImportResult(noteText, plan) {
   recalculateSectionTotal("UANG KELUAR");
   recalculateSectionTotal("UANG MASUK");
 
+  function sortSectionByAmount(header) {
+    const range = sectionRange(header);
+    if (!range) return;
+
+    const rows = lines.slice(range.start + 1, range.total).map((line, index) => {
+      const match = lineMatch(line);
+      const parsed = match ? parseSheetAmountInfo(match[4]) : { kind: "blank" };
+      return {
+        line,
+        index,
+        isNumber: parsed.kind === "number",
+        amount: parsed.kind === "number" ? parsed.value : Number.NEGATIVE_INFINITY
+      };
+    });
+
+    // Largest numeric amount first; dashes, blanks, and non-amount rows stay at the bottom.
+    // Original order is retained when amounts are equal.
+    rows.sort((a, b) =>
+      Number(b.isNumber) - Number(a.isNumber) ||
+      b.amount - a.amount ||
+      a.index - b.index
+    );
+
+    lines.splice(
+      range.start + 1,
+      range.total - range.start - 1,
+      ...rows.map(row => row.line)
+    );
+  }
+
+  sortSectionByAmount("UANG KELUAR");
+  sortSectionByAmount("UANG MASUK");
+
   function alignRange(startIndex, endIndex) {
     if (!Number.isInteger(startIndex) || !Number.isInteger(endIndex)) return;
     const rows = [];
