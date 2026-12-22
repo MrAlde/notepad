@@ -212,7 +212,25 @@
           </div>
           <div class="sync-actions">
             <button class="tool-btn primary" id="syncNowBtn">Sinkronkan Sekarang</button>
+          </div>
+          <div class="sync-actions">
+            <button class="tool-btn" id="changePasswordBtn" type="button">Ganti Password</button>
             <button class="tool-btn" id="signOutBtn">Keluar</button>
+          </div>
+        </div>
+
+        <div id="changePasswordPanel" hidden>
+          <p class="auth-help">Masukkan password lama untuk verifikasi, lalu buat password baru.</p>
+          <label class="auth-label" for="currentAccountPassword">Password lama</label>
+          <input class="auth-input" id="currentAccountPassword" type="password" placeholder="Masukkan password lama" autocomplete="current-password" />
+          <label class="auth-label" for="newAccountPassword">Password baru</label>
+          <input class="auth-input" id="newAccountPassword" type="password" placeholder="Minimal 6 karakter" autocomplete="new-password" />
+          <label class="auth-label" for="confirmAccountPassword">Ulangi password baru</label>
+          <input class="auth-input" id="confirmAccountPassword" type="password" placeholder="Ketik ulang password baru" autocomplete="new-password" />
+          <div class="auth-status" id="changePasswordStatus" aria-live="polite"></div>
+          <div class="auth-actions">
+            <button class="tool-btn" id="cancelChangePasswordBtn" type="button">Kembali</button>
+            <button class="tool-btn primary" id="saveAccountPasswordBtn" type="button">Simpan Password Baru</button>
           </div>
         </div>
       </div>
@@ -324,6 +342,6 @@
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="config.js"></script>
-  <script src="script.js?v=20261223-no-auto-note"></script>
+  <script src="script.js?v=20261223-change-password"></script>
 </body>
 </html>
