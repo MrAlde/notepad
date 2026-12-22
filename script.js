@@ -1224,6 +1224,7 @@ function parseSheetImport(raw) {
   ]);
 
   const values = {};
+  const occurrences = {};
   const seen = new Set();
   const conflicts = [];
   let date = null;
@@ -1259,6 +1260,9 @@ function parseSheetImport(raw) {
     if (!field) continue;
 
     const parsed = parseSheetAmountInfo(amountCell);
+    if (!occurrences[field]) occurrences[field] = [];
+    occurrences[field].push(parsed);
+
     if (!seen.has(field)) {
       values[field] = parsed;
       seen.add(field);
@@ -1278,6 +1282,30 @@ function parseSheetImport(raw) {
     ) {
       conflicts.push(label);
     }
+  }
+
+  // INJECT DR KAS FNC can appear once in the summary and again in each bank detail.
+  // Prefer a populated summary total; if it is blank or "-", sum the bank-detail values.
+  const injectOccurrences = occurrences.injectDrKasFnc || [];
+  const summaryInject = injectOccurrences[0] || { kind: "blank", value: null, raw: "" };
+  const detailInjects = injectOccurrences.slice(1).filter(info => info.kind === "number" || info.kind === "dash");
+  const detailInjectNumbers = detailInjects.filter(info => info.kind === "number");
+  const detailInjectTotal = detailInjectNumbers.reduce((sum, info) => sum + info.value, 0);
+  let injectIncome = null;
+
+  if (summaryInject.kind === "number") {
+    injectIncome = summaryInject;
+    if (detailInjectNumbers.length && detailInjectTotal !== summaryInject.value) {
+      conflicts.push("INJECT DR KAS FNC (total summary berbeda dari rincian bank)");
+    }
+  } else if (detailInjectNumbers.length) {
+    injectIncome = {
+      kind: "number",
+      value: detailInjectTotal,
+      raw: "jumlah INJECT DR KAS FNC dari rincian bank"
+    };
+  } else if (summaryInject.kind === "dash" || detailInjects.some(info => info.kind === "dash")) {
+    injectIncome = { kind: "dash", value: 0, raw: "-" };
   }
 
   const valid = key => isUsableSheetAmount(values[key]);
@@ -1338,6 +1366,14 @@ function parseSheetImport(raw) {
   addUpdate("SETOR KAS FNC", "setorKasFnc", "SETOR KAS FNC", { section: "expenses" });
   addUpdate("BIAYA FEE QRIS OASIS", "feeQrisOasis", "BIAYA FEE QRIS OASIS", { section: "expenses" });
   addUpdate("BIAYA TTX BANK", "feeTtxBank", "BIAYA TTX BANK", { section: "expenses" });
+  if (isUsableSheetAmount(injectIncome)) {
+    updates.push({
+      target: "INJECT DR KAS FNC",
+      value: injectIncome,
+      source: "INJECT DR KAS FNC (kolom hijau)",
+      section: "income"
+    });
+  }
 
   return {
     values,
@@ -1348,7 +1384,8 @@ function parseSheetImport(raw) {
     hasAllQrisDetails,
     detailTotal,
     totalQris: valid("totalQris") ? values.totalQris : null,
-    stockFromSheet: valid("stock") ? values.stock : null
+    stockFromSheet: valid("stock") ? values.stock : null,
+    injectIncome
   };
 }
 
@@ -1431,6 +1468,7 @@ function buildSheetImportResult(noteText, plan) {
   const amountStart = findLabelIndexes("LP")[0] + 1;
   const amountEnd = findLabelIndexes("SELISIH")[0] ?? lines.length;
   const expenseRange = sectionRange("UANG KELUAR");
+  const incomeRange = sectionRange("UANG MASUK");
 
   for (const item of plan.updates) {
     if (item.section === "transactions") {
@@ -1448,6 +1486,21 @@ function buildSheetImportResult(noteText, plan) {
           errors.push(item.target + " muncul lebih dari sekali di UANG KELUAR.");
         } else {
           warnings.push(item.target + " ada di Google Sheets tetapi belum ada di template SO188.");
+        }
+      }
+    } else if (item.section === "income") {
+      const range = sectionRange("UANG MASUK");
+      if (!range) {
+        errors.push("Bagian UANG MASUK atau baris TOTAL-nya tidak ditemukan.");
+      } else {
+        const indexes = findLabelIndexes(item.target, range.start + 1, range.end);
+        if (indexes.length === 1) {
+          replaceAtIndex(indexes[0], item.target, item.value);
+        } else if (indexes.length > 1) {
+          errors.push(item.target + " muncul lebih dari sekali di UANG MASUK.");
+        } else {
+          lines.splice(range.total, 0, "INJECT DR KAS FNC : " + formatSheetValue(item.value));
+          applied.push(item.target);
         }
       }
     } else {
