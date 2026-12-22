@@ -2283,7 +2283,7 @@ function parseBwNxsImport(raw) {
   // Align labels and colons independently for each logical block, like SO188.
   function alignBwBlock(block) {
     const parsed = block.map(line => {
-      const match = String(line).match(/^(.*?)\\s*:\\s*(.*)$/);
+      const match = String(line).match(/^(.*?)\s*:\s*(.*)$/);
       return match ? { label:match[1].trim(), value:match[2], matched:true } : { line, matched:false };
     });
     const width = Math.max(0, ...parsed.filter(row => row.matched).map(row => row.label.length));
