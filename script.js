@@ -2270,41 +2270,83 @@ function parseBwNxsImport(raw) {
   };
 
   const totalExpenses = expenseRows.reduce((sum,item) => sum + item.value,0);
-  const totalIncome = injectValue.kind === "number" ? injectValue.value : 0;
-  const incomeLine = injectValue.kind === "number" && injectValue.value !== 0
-    ? "INJECT DR KAS FNC : " + formatValue(injectValue) : "";
+
+  // BW NXS income rows are kept as a list and sorted largest-to-smallest,
+  // matching the UANG KELUAR ordering. Current template includes INJECT only.
+  const incomeRows = [];
+  if (injectValue.kind === "number" && injectValue.value !== 0) {
+    incomeRows.push({ label:"INJECT DR KAS FNC", value:injectValue.value });
+  }
+  incomeRows.sort((a,b) => b.value - a.value);
+  const totalIncome = incomeRows.reduce((sum,item) => sum + item.value,0);
+
+  // Align labels and colons independently for each logical block, like SO188.
+  function alignBwBlock(block) {
+    const parsed = block.map(line => {
+      const match = String(line).match(/^(.*?)\\s*:\\s*(.*)$/);
+      return match ? { label:match[1].trim(), value:match[2], matched:true } : { line, matched:false };
+    });
+    const width = Math.max(0, ...parsed.filter(row => row.matched).map(row => row.label.length));
+    return parsed.map(row => row.matched
+      ? row.label.padEnd(width) + " : " + row.value
+      : row.line);
+  }
+
+  const stockBlock = alignBwBlock([
+    formatLine("STOCK", sheetStock.kind === "number" ? formatSheetAmount(sheetStock.value) : ""),
+    ...balanceDefs.map(([key,label]) => formatLine(label,formatValue(balances[key])))
+  ]);
+  const transactionBlock = alignBwBlock(
+    transactionDefs.slice(0,6).map(([label]) => formatLine(label,formatValue(transactions[label])))
+  );
+  const ttLpBlock = alignBwBlock([
+    formatLine("TT",formatValue(transactions.TT,true)),
+    formatLine("LP",formatValue(transactions.LP,true))
+  ]);
+  const bonusBlock = alignBwBlock(bonuses.map(formatBonus));
+  const ttlBlock = alignBwBlock([
+    formatLine("TTL DP",formatValue(postExpenseValues["TTL DP"])),
+    formatLine("TTL WD",formatValue(postExpenseValues["TTL WD"]))
+  ]);
+  const differenceBlock = alignBwBlock([
+    formatLine("SELISIH",formatBlankDash(postExpenseValues.SELISIH)),
+    formatLine("CROSS",formatBlankDash(postExpenseValues.CROSS))
+  ]);
+  const expenseBlock = alignBwBlock([
+    ...expenseRows.map(item => formatLine(item.label,formatSheetAmount(item.value))),
+    formatLine("TOTAL",formatSheetAmount(totalExpenses))
+  ]);
+  const incomeBlock = alignBwBlock([
+    ...incomeRows.map(item => formatLine(item.label,formatSheetAmount(item.value))),
+    formatLine("TOTAL",formatSheetAmount(totalIncome))
+  ]);
 
   const output = [
     "BW NXS",
     date || "",
     "----------",
-    formatLine("STOCK", sheetStock.kind === "number" ? formatSheetAmount(sheetStock.value) : ""),
-    ...balanceDefs.map(([key,label]) => formatLine(label,formatValue(balances[key]))),
+    ...stockBlock,
     "",
-    ...transactionDefs.slice(0,6).map(([label]) => formatLine(label,formatValue(transactions[label]))),
+    ...transactionBlock,
     "",
-    formatLine("TT",formatValue(transactions.TT,true)),
-    formatLine("LP",formatValue(transactions.LP,true)),
+    ...ttLpBlock,
     "",
-    ...bonuses.map(formatBonus),
+    ...bonusBlock,
     "",
-    formatLine("TTL DP",formatValue(postExpenseValues["TTL DP"])),
-    formatLine("TTL WD",formatValue(postExpenseValues["TTL WD"])),
+    ...ttlBlock,
     "",
-    formatLine("SELISIH",formatBlankDash(postExpenseValues.SELISIH)),
-    formatLine("CROSS",formatBlankDash(postExpenseValues.CROSS)),
+    ...differenceBlock,
     "",
     "UANG KELUAR :",
-    ...expenseRows.map(item => formatLine(item.label,formatSheetAmount(item.value))),
+    ...expenseBlock.slice(0, expenseRows.length),
     "",
-    formatLine("TOTAL",formatSheetAmount(totalExpenses)),
+    expenseBlock[expenseBlock.length - 1],
     "",
     "UANG MASUK :",
-    incomeLine,
+    ...incomeBlock.slice(0, incomeRows.length),
     "",
-    formatLine("TOTAL",formatSheetAmount(totalIncome))
+    incomeBlock[incomeBlock.length - 1]
   ];
-
   return {
     date, output:output.join("\n"), errors, warnings:[],
     balances, calculatedStock, sheetStock, transactions, bonuses,
