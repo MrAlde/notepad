@@ -72,3 +72,144 @@
 #resetPasswordPanel[hidden]{
   display:none !important;
 }
+
+
+/* ===== GOOGLE SHEETS IMPORT ===== */
+.sheet-import-backdrop{
+  z-index:110;
+}
+
+.sheet-import-modal{
+  width:min(620px,calc(100vw - 28px));
+  max-height:min(88vh,820px);
+  overflow:auto;
+}
+
+.sheet-import-help{
+  margin:0 0 12px;
+  color:#9aa7b7;
+  font-size:12px;
+  line-height:1.55;
+}
+
+.sheet-import-paste-row{
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:10px;
+  margin-bottom:9px;
+}
+
+.sheet-import-paste-row span{
+  color:#788699;
+  font-size:11px;
+}
+
+.sheet-import-input{
+  display:block;
+  width:100%;
+  min-height:150px;
+  max-height:32vh;
+  padding:12px;
+  resize:vertical;
+  outline:none;
+  border:1px solid #2b3746;
+  border-radius:10px;
+  background:#0b1118;
+  color:#e7edf5;
+  font:13px/1.55 Consolas,monospace;
+  tab-size:4;
+}
+
+.sheet-import-input:focus{
+  border-color:#6576e8;
+  box-shadow:0 0 0 3px rgba(101,118,232,.11);
+}
+
+.sheet-import-preview{
+  display:flex;
+  flex-direction:column;
+  gap:6px;
+  max-height:220px;
+  overflow:auto;
+  margin-top:12px;
+  padding:11px;
+  border:1px solid #273342;
+  border-radius:11px;
+  background:#0d141c;
+}
+
+.sheet-preview-heading{
+  margin-bottom:3px;
+  color:#aebbd0;
+  font-size:11px;
+  font-weight:800;
+  letter-spacing:.5px;
+  text-transform:uppercase;
+}
+
+.sheet-preview-row{
+  display:grid;
+  grid-template-columns:minmax(100px,1fr) auto minmax(110px,1fr);
+  align-items:center;
+  gap:10px;
+  padding:6px 2px;
+  border-bottom:1px solid rgba(255,255,255,.045);
+  color:#dce4ee;
+  font-size:12px;
+}
+
+.sheet-preview-row strong{
+  color:#f4f6fb;
+  font-size:13px;
+  font-variant-numeric:tabular-nums;
+}
+
+.sheet-preview-row small{
+  color:#738196;
+  text-align:right;
+  font-size:10px;
+}
+
+.sheet-preview-empty{
+  padding:12px 4px;
+  color:#778598;
+  font-size:12px;
+  line-height:1.5;
+}
+
+.sheet-preview-check,
+.sheet-preview-warning{
+  margin-top:5px;
+  padding:8px 9px;
+  border-radius:8px;
+  font-size:11px;
+  line-height:1.5;
+}
+
+.sheet-preview-check{
+  border:1px solid rgba(75,209,138,.2);
+  background:rgba(36,103,70,.12);
+  color:#7cdaa8;
+}
+
+.sheet-preview-warning{
+  border:1px solid rgba(240,179,94,.22);
+  background:rgba(120,77,24,.13);
+  color:#e6bd78;
+}
+
+@media(max-width:560px){
+  .sheet-import-modal{
+    padding:17px;
+  }
+
+  .sheet-preview-row{
+    grid-template-columns:1fr auto;
+  }
+
+  .sheet-preview-row small{
+    grid-column:1 / -1;
+    text-align:left;
+  }
+}
