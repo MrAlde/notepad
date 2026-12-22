@@ -192,8 +192,11 @@ function newDocument() {
 }
 
 function syncEditorTypography() {
-  const isSo188 = /^\s*SO188(?:\s|$)/i.test(editor.value || "");
+  const content = editor.value || "";
+  const isSo188 = /^\s*SO188(?:\s|$)/i.test(content);
+  const isBwNxs = /^\s*BW\s+NXS(?:\s|$)/i.test(content);
   editor.classList.toggle("so188-aligned", isSo188);
+  editor.classList.toggle("bw-nxs-aligned", isBwNxs);
 }
 
 function loadActiveNote() {
