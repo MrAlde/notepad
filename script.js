@@ -1136,6 +1136,17 @@ function isUsableSheetAmount(info) {
   return !!info && (info.kind === "number" || info.kind === "dash");
 }
 
+function getBonusSheetField(label) {
+  const normalized = normalizeSheetLabel(label);
+  if (normalized.startsWith("BNEW100")) return "bonusNew100";
+  if (normalized.startsWith("BDP20")) return "bonusDp20";
+  if (normalized.startsWith("BRUNGKAT")) return "bonusRungkat";
+  if (normalized.startsWith("BMINGGUANTO")) return "bonusMingguanTo";
+  if (normalized.startsWith("BMINGGUANCB")) return "bonusMingguanCb";
+  if (normalized.startsWith("BMINGGUANREFF")) return "bonusMingguanReff";
+  return null;
+}
+
 function formatSheetAmount(value) {
   return Number(value).toLocaleString("en-US");
 }
@@ -1220,11 +1231,13 @@ function parseSheetImport(raw) {
     "feeTtxBank", "feeAdmBank", "feeSmsBank", "feeTtxQrisAndi",
     "feeTtxQrisMinera", "feeQrisOasis", "feeQrisMinera", "totalQris",
     "setorRh", "setorKasUsdt", "setorKasFnc", "injectDrKasFnc",
-    "threeD", "bunga"
+    "threeD", "bunga", "bonusNew100", "bonusDp20", "bonusRungkat",
+    "bonusMingguanTo", "bonusMingguanCb", "bonusMingguanReff"
   ]);
 
   const values = {};
   const occurrences = {};
+  const bonusCounts = {};
   const seen = new Set();
   const conflicts = [];
   let date = null;
@@ -1256,8 +1269,15 @@ function parseSheetImport(raw) {
 
     const label = cleanedCells[firstIndex];
     const amountCell = cleanedCells.slice(firstIndex + 1).reverse().find(cell => cell !== "") || "";
-    const field = aliases.get(normalizeSheetLabel(label));
+    const field = aliases.get(normalizeSheetLabel(label)) || getBonusSheetField(label);
     if (!field) continue;
+
+    if (field.startsWith("bonus")) {
+      const idMatch = label.match(/\/\s*(\d+)\s*ID\b/i);
+      if (idMatch && bonusCounts[field] === undefined) {
+        bonusCounts[field] = Number(idMatch[1]);
+      }
+    }
 
     const parsed = parseSheetAmountInfo(amountCell);
     if (!occurrences[field]) occurrences[field] = [];
@@ -1366,6 +1386,29 @@ function parseSheetImport(raw) {
   addUpdate("SETOR KAS FNC", "setorKasFnc", "SETOR KAS FNC", { section: "expenses" });
   addUpdate("BIAYA FEE QRIS OASIS", "feeQrisOasis", "BIAYA FEE QRIS OASIS", { section: "expenses" });
   addUpdate("BIAYA TTX BANK", "feeTtxBank", "BIAYA TTX BANK", { section: "expenses" });
+
+  const bonusDefinitions = [
+    { key: "bonusNew100", target: "B. NEW 100% / ID", displayLabel: "B. NEW 100%" },
+    { key: "bonusDp20", target: "B. DP 20% / ID", displayLabel: "B. DP 20%" },
+    { key: "bonusRungkat", target: "B. RUNGKAT / ID", displayLabel: "B. RUNGKAT" },
+    { key: "bonusMingguanTo", target: "B. MINGGUAN TO / ID", displayLabel: "B. MINGGUAN TO" },
+    { key: "bonusMingguanCb", target: "B. MINGGUAN CB / ID", displayLabel: "B. MINGGUAN CB" },
+    { key: "bonusMingguanReff", target: "B. MINGGUAN REFF / ID", displayLabel: "B. MINGGUAN REFF" }
+  ];
+
+  for (const bonus of bonusDefinitions) {
+    if (valid(bonus.key)) {
+      updates.push({
+        target: bonus.target,
+        displayLabel: bonus.displayLabel,
+        count: Number.isSafeInteger(bonusCounts[bonus.key]) ? bonusCounts[bonus.key] : null,
+        value: values[bonus.key],
+        source: "Google Sheets",
+        section: "bonus"
+      });
+    }
+  }
+
   if (isUsableSheetAmount(injectIncome)) {
     updates.push({
       target: "INJECT DR KAS FNC",
@@ -1444,6 +1487,31 @@ function buildSheetImportResult(noteText, plan) {
     return replaceAtIndex(indexes[0], label, value, includePlus);
   }
 
+  function bonusBaseKey(line) {
+    const beforeValue = String(line || "").split(":")[0];
+    return normalizeSheetLabel(beforeValue).replace(/\d+ID$/, "ID");
+  }
+
+  function replaceBonus(item) {
+    const targetKey = normalizeSheetLabel(item.target);
+    const indexes = [];
+    for (let i = 0; i < lines.length; i++) {
+      if (bonusBaseKey(lines[i]) === targetKey) indexes.push(i);
+    }
+
+    if (indexes.length !== 1) {
+      errors.push(indexes.length
+        ? item.target + " muncul lebih dari sekali di catatan."
+        : "Baris " + item.target + " tidak ditemukan di catatan.");
+      return false;
+    }
+
+    const countText = Number.isSafeInteger(item.count) ? item.count + " ID" : "ID";
+    lines[indexes[0]] = item.displayLabel + " / " + countText + " : " + formatSheetValue(item.value);
+    applied.push(item.target);
+    return true;
+  }
+
   function sectionRange(header) {
     const startIndex = findHeadingIndex(header);
     if (startIndex < 0) return null;
@@ -1488,6 +1556,8 @@ function buildSheetImportResult(noteText, plan) {
           warnings.push(item.target + " ada di Google Sheets tetapi belum ada di template SO188.");
         }
       }
+    } else if (item.section === "bonus") {
+      replaceBonus(item);
     } else if (item.section === "income") {
       const range = sectionRange("UANG MASUK");
       if (!range) {
@@ -1646,7 +1716,9 @@ function renderSheetImportPreview() {
   sheetImportPreview.appendChild(heading);
 
   const previewItems = plan.updates.map(item => ({
-    label: item.target,
+    label: item.section === "bonus"
+      ? item.displayLabel + " / " + (Number.isSafeInteger(item.count) ? item.count + " ID" : "ID")
+      : item.target,
     value: item.value,
     source: item.source
   }));
