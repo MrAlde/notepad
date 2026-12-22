@@ -1418,7 +1418,8 @@ function parseSheetImport(raw) {
     }
   }
 
-  if (isUsableSheetAmount(injectIncome)) {
+  // Only create an income row when there is an actual non-zero transaction.
+  if (injectIncome?.kind === "number" && injectIncome.value !== 0) {
     updates.push({
       target: "INJECT DR KAS FNC",
       value: injectIncome,
@@ -1437,7 +1438,8 @@ function parseSheetImport(raw) {
     detailTotal,
     totalQris: valid("totalQris") ? values.totalQris : null,
     stockFromSheet: valid("stock") ? values.stock : null,
-    injectIncome
+    injectIncome,
+    injectSeen: injectOccurrences.length > 0
   };
 }
 
@@ -1601,6 +1603,22 @@ function buildSheetImportResult(noteText, plan) {
       }
     } else {
       replaceUnique(item.target, item.value, 0, lines.length, item.includePlus);
+    }
+  }
+
+  // When the copied sheet includes INJECT rows but no non-zero transaction,
+  // remove any stale INJECT line from UANG MASUK entirely.
+  const hasInjectUpdate = plan.updates.some(item => item.section === "income");
+  if (plan.injectSeen && !hasInjectUpdate) {
+    const income = sectionRange("UANG MASUK");
+    if (income) {
+      for (let i = income.end - 1; i > income.start; i--) {
+        const match = lineMatch(lines[i]);
+        if (match && normalizeSheetLabel(match[2]) === "INJECTDRKASFNC") {
+          lines.splice(i, 1);
+          applied.push("INJECT DR KAS FNC (dihapus karena tidak ada transaksi)");
+        }
+      }
     }
   }
 
