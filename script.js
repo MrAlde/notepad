@@ -1,4 +1,4 @@
-/* NOTE KENZO V15 — password recovery flow */
+/* NOTE KENZO V16 — Google Sheets import for SO188 */
 const editor = document.getElementById("editor");
 const fileInput = document.getElementById("fileInput");
 const fileNameEl = document.getElementById("fileName");
@@ -50,6 +50,18 @@ const syncNowBtn = document.getElementById("syncNowBtn");
 const accountEmail = document.getElementById("accountEmail");
 const authStatus = document.getElementById("authStatus");
 const cloudModalInfo = document.getElementById("cloudModalInfo");
+
+const importSheetsBtn = document.getElementById("importSheetsBtn");
+const sheetImportModal = document.getElementById("sheetImportModal");
+const closeSheetImportBtn = document.getElementById("closeSheetImportBtn");
+const cancelSheetImportBtn = document.getElementById("cancelSheetImportBtn");
+const pasteSheetClipboardBtn = document.getElementById("pasteSheetClipboardBtn");
+const sheetImportInput = document.getElementById("sheetImportInput");
+const sheetImportPreview = document.getElementById("sheetImportPreview");
+const sheetImportStatus = document.getElementById("sheetImportStatus");
+const applySheetImportBtn = document.getElementById("applySheetImportBtn");
+
+let sheetImportPlan = null;
 
 const STORAGE = {
   notes: "note_kenzo_v13_notes",
@@ -1087,6 +1099,314 @@ function closeCloud() {
   cloudModal.setAttribute("aria-hidden", "true");
 }
 
+/* ===== GOOGLE SHEETS IMPORT ===== */
+function normalizeSheetLabel(value) {
+  return String(value || "")
+    .replace(/^\uFEFF/, "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "");
+}
+
+function parseSheetAmount(value) {
+  const raw = String(value || "").trim();
+  if (!raw || raw === "-" || raw === "—") return null;
+  const negative = /^\s*-/.test(raw);
+  const digits = raw.replace(/[^\d]/g, "");
+  if (!digits) return null;
+  const amount = Number(digits);
+  return Number.isSafeInteger(amount) ? (negative ? -amount : amount) : null;
+}
+
+function formatSheetAmount(value) {
+  return Number(value).toLocaleString("en-US");
+}
+
+function parseSheetImport(raw) {
+  const aliases = new Map([
+    ["SMCSNSTANDI", "qrisAndi"],
+    ["MINERAPAY", "qrisMinera"],
+    ["OASIS", "oasis"],
+    ["OASISWD", "oasisWd"],
+    ["BR", "br"],
+    ["PT", "pt"],
+    ["OR", "or"],
+    ["QRIS", "totalQris"],
+    ["TQRIS", "totalQris"],
+    ["STOCK", "stock"]
+  ]);
+
+  const values = {};
+  const conflicts = [];
+  const lines = String(raw || "").split(/\r?\n/);
+
+  for (const line of lines) {
+    if (!line.trim()) continue;
+
+    let cells = line.split("\t").map(cell => cell.trim()).filter(Boolean);
+    let label = "";
+    let rawAmount = "";
+
+    if (cells.length >= 2) {
+      label = cells[0];
+      rawAmount = cells[cells.length - 1];
+    } else {
+      const match = line.trim().match(/^(.+?)\s*(?:[:：]|\s)\s*(-|—|[\d][\d.,]*)$/);
+      if (!match) continue;
+      label = match[1].trim();
+      rawAmount = match[2].trim();
+    }
+
+    const field = aliases.get(normalizeSheetLabel(label));
+    if (!field) continue;
+
+    const amount = parseSheetAmount(rawAmount);
+    if (amount === null) continue;
+
+    if (Object.prototype.hasOwnProperty.call(values, field) && values[field] !== amount) {
+      conflicts.push(label);
+      delete values[field];
+      values["__conflict_" + field] = true;
+    } else if (!values["__conflict_" + field]) {
+      values[field] = amount;
+    }
+  }
+
+  const updates = [];
+  const addUpdate = (label, value, source) => {
+    if (Number.isSafeInteger(value)) updates.push({ label, value, source });
+  };
+
+  addUpdate("BR", values.br, "BR");
+  addUpdate("PT", values.pt, "PT");
+  addUpdate("OR", values.or, "OR");
+  addUpdate("QRIS ANDI", values.qrisAndi, "SMCS NST - ANDI");
+  addUpdate("QRIS MINERA", values.qrisMinera, "MINERAPAY");
+
+  if (Number.isSafeInteger(values.oasis) && Number.isSafeInteger(values.oasisWd)) {
+    addUpdate("QRIS OASIS", values.oasis + values.oasisWd, "OASIS + OASIS WD");
+  }
+
+  addUpdate("STOCK", values.stock, "STOCK");
+
+  const detailKeys = ["qrisAndi", "qrisMinera", "oasis", "oasisWd"];
+  const hasAllQrisDetails = detailKeys.every(key => Number.isSafeInteger(values[key]));
+  const detailTotal = hasAllQrisDetails
+    ? values.qrisAndi + values.qrisMinera + values.oasis + values.oasisWd
+    : null;
+
+  return {
+    values,
+    updates,
+    conflicts,
+    detailTotal,
+    totalQris: values.totalQris,
+    hasAllQrisDetails,
+    hasOasisPair: Number.isSafeInteger(values.oasis) && Number.isSafeInteger(values.oasisWd)
+  };
+}
+
+function setSheetImportStatus(message = "", type = "info") {
+  sheetImportStatus.textContent = message;
+  sheetImportStatus.className = "auth-status " + (message ? type : "");
+}
+
+function openSheetImport() {
+  sheetImportPlan = null;
+  sheetImportInput.value = "";
+  sheetImportPreview.innerHTML = '<div class="sheet-preview-empty">Tempel data Google Sheets untuk melihat preview.</div>';
+  applySheetImportBtn.disabled = true;
+
+  const isSo188 = /\bSO188\b/i.test(editor.value);
+  setSheetImportStatus(
+    isSo188
+      ? "Tab SO188 terdeteksi. Data akan diperiksa sebelum diterapkan."
+      : "Buka tab SO188 terlebih dahulu agar data tidak masuk ke catatan yang salah.",
+    isSo188 ? "success" : "error"
+  );
+
+  sheetImportModal.classList.add("show");
+  sheetImportModal.setAttribute("aria-hidden", "false");
+  sheetImportInput.focus();
+}
+
+function closeSheetImport() {
+  sheetImportModal.classList.remove("show");
+  sheetImportModal.setAttribute("aria-hidden", "true");
+}
+
+function renderSheetImportPreview() {
+  const raw = sheetImportInput.value.trim();
+  sheetImportPreview.replaceChildren();
+  sheetImportPlan = null;
+  applySheetImportBtn.disabled = true;
+
+  if (!raw) {
+    const empty = document.createElement("div");
+    empty.className = "sheet-preview-empty";
+    empty.textContent = "Preview akan muncul setelah data ditempel.";
+    sheetImportPreview.appendChild(empty);
+    setSheetImportStatus("");
+    return;
+  }
+
+  const plan = parseSheetImport(raw);
+  sheetImportPlan = plan;
+
+  const isSo188 = /\bSO188\b/i.test(editor.value);
+  const heading = document.createElement("div");
+  heading.className = "sheet-preview-heading";
+  heading.textContent = "Nominal yang akan diperbarui";
+  sheetImportPreview.appendChild(heading);
+
+  if (!plan.updates.length) {
+    const empty = document.createElement("div");
+    empty.className = "sheet-preview-empty";
+    empty.textContent = "Belum ada baris yang cocok. Salin dua kolom: nama keterangan dan nominal.";
+    sheetImportPreview.appendChild(empty);
+  }
+
+  for (const item of plan.updates) {
+    const row = document.createElement("div");
+    row.className = "sheet-preview-row";
+
+    const name = document.createElement("span");
+    name.textContent = item.label;
+
+    const amount = document.createElement("strong");
+    amount.textContent = formatSheetAmount(item.value);
+
+    const source = document.createElement("small");
+    source.textContent = item.source;
+
+    row.append(name, amount, source);
+    sheetImportPreview.appendChild(row);
+  }
+
+  if (!plan.hasOasisPair) {
+    const warning = document.createElement("div");
+    warning.className = "sheet-preview-warning";
+    warning.textContent = "QRIS OASIS belum dihitung: pastikan baris OASIS dan OASIS WD sama-sama ikut disalin.";
+    sheetImportPreview.appendChild(warning);
+  }
+
+  if (plan.totalQris !== undefined && plan.hasAllQrisDetails) {
+    const check = document.createElement("div");
+    check.className = plan.totalQris === plan.detailTotal ? "sheet-preview-check" : "sheet-preview-warning";
+    check.textContent = "Cek total QRIS: " + formatSheetAmount(plan.detailTotal) +
+      " (total di Sheets: " + formatSheetAmount(plan.totalQris) + ")" +
+      (plan.totalQris === plan.detailTotal ? " — cocok." : " — TIDAK COCOK, periksa sumber data.");
+    sheetImportPreview.appendChild(check);
+  } else if (plan.totalQris !== undefined) {
+    const check = document.createElement("div");
+    check.className = "sheet-preview-check";
+    check.textContent = "Total QRIS di Sheets: " + formatSheetAmount(plan.totalQris) +
+      ". Salin semua rincian QRIS agar totalnya bisa diperiksa.";
+    sheetImportPreview.appendChild(check);
+  }
+
+  if (plan.conflicts.length) {
+    const warning = document.createElement("div");
+    warning.className = "sheet-preview-warning";
+    warning.textContent = "Ada label sumber dengan nominal berbeda/duplikat: " + plan.conflicts.join(", ") + ". Perbaiki salinan sebelum menerapkan.";
+    sheetImportPreview.appendChild(warning);
+  }
+
+  const targetMatches = plan.updates.filter(item => {
+    const key = normalizeSheetLabel(item.label);
+    return editor.value.split(/\r?\n/).some(line => {
+      const match = line.match(/^\s*([^:]+?)\s*:/);
+      return match && normalizeSheetLabel(match[1]) === key;
+    });
+  }).length;
+
+  const statusParts = [];
+  statusParts.push(plan.updates.length + " data siap dipetakan.");
+  if (targetMatches < plan.updates.length) statusParts.push((plan.updates.length - targetMatches) + " baris target tidak ditemukan di catatan.");
+  if (!isSo188) statusParts.push("Tab SO188 belum aktif.");
+  setSheetImportStatus(statusParts.join(" "), isSo188 && targetMatches ? "success" : "error");
+
+  applySheetImportBtn.disabled = !isSo188 || !targetMatches || !plan.updates.length || plan.conflicts.length > 0 ||
+    (Number.isSafeInteger(plan.totalQris) && plan.hasAllQrisDetails && plan.totalQris !== plan.detailTotal);
+}
+
+async function readSheetClipboard() {
+  if (!navigator.clipboard || !navigator.clipboard.readText) {
+    setSheetImportStatus("Browser tidak mengizinkan baca clipboard. Klik kotak data lalu tekan Ctrl + V.", "error");
+    sheetImportInput.focus();
+    return;
+  }
+
+  try {
+    const clipboardText = await navigator.clipboard.readText();
+    if (!clipboardText.trim()) {
+      setSheetImportStatus("Clipboard kosong. Salin tabel di Google Sheets dahulu, lalu tekan Ctrl + V.", "error");
+      sheetImportInput.focus();
+      return;
+    }
+
+    sheetImportInput.value = clipboardText;
+    renderSheetImportPreview();
+    setSheetImportStatus("Clipboard berhasil dibaca. Periksa preview sebelum menerapkan.", "success");
+  } catch (error) {
+    console.warn("Clipboard read blocked:", error);
+    setSheetImportStatus("Akses clipboard ditolak browser. Klik kotak data lalu tekan Ctrl + V.", "error");
+    sheetImportInput.focus();
+  }
+}
+
+function applySheetImport() {
+  if (!sheetImportPlan) renderSheetImportPreview();
+  const plan = sheetImportPlan;
+
+  if (!plan || !plan.updates.length || applySheetImportBtn.disabled) {
+    setSheetImportStatus("Belum ada data yang aman untuk diterapkan. Periksa preview.", "error");
+    return;
+  }
+
+  if (!/\bSO188\b/i.test(editor.value)) {
+    setSheetImportStatus("Buka tab SO188 terlebih dahulu.", "error");
+    return;
+  }
+
+  const lines = editor.value.split(/\r?\n/);
+  const applied = [];
+  const skipped = [];
+
+  for (const item of plan.updates) {
+    const targetKey = normalizeSheetLabel(item.label);
+    const indexes = [];
+
+    lines.forEach((line, index) => {
+      const match = line.match(/^(\s*)([^:]+?)(\s*:\s*)(.*)$/);
+      if (match && normalizeSheetLabel(match[2]) === targetKey) indexes.push(index);
+    });
+
+    if (indexes.length !== 1) {
+      skipped.push(item.label + (indexes.length ? " (baris ganda)" : " (tidak ditemukan)"));
+      continue;
+    }
+
+    const index = indexes[0];
+    const match = lines[index].match(/^(\s*)([^:]+?)(\s*:\s*)(.*)$/);
+    lines[index] = match[1] + match[2] + match[3] + formatSheetAmount(item.value);
+    applied.push(item.label);
+  }
+
+  if (!applied.length) {
+    setSheetImportStatus("Tidak ada baris yang berhasil diperbarui. Pastikan label di catatan sama persis.", "error");
+    return;
+  }
+
+  editor.value = lines.join("\n");
+  editor.dispatchEvent(new Event("input", { bubbles: true }));
+  closeSheetImport();
+
+  showToast(applied.length + " nominal SO188 berhasil diperbarui" +
+    (skipped.length ? "; " + skipped.length + " dilewati" : ""));
+}
+
 /* ===== EVENTS ===== */
 document.querySelectorAll(".menu-btn").forEach(btn => {
   btn.addEventListener("click", e => {
@@ -1156,6 +1476,16 @@ wrapToggle.addEventListener("change", () => setWrap(wrapToggle.checked));
 document.getElementById("focusBtn").addEventListener("click", toggleFocus);
 
 copyAllBtn.addEventListener("click", copyActiveTabContent);
+
+importSheetsBtn.addEventListener("click", openSheetImport);
+closeSheetImportBtn.addEventListener("click", closeSheetImport);
+cancelSheetImportBtn.addEventListener("click", closeSheetImport);
+sheetImportModal.addEventListener("click", e => {
+  if (e.target === sheetImportModal) closeSheetImport();
+});
+sheetImportInput.addEventListener("input", renderSheetImportPreview);
+pasteSheetClipboardBtn.addEventListener("click", readSheetClipboard);
+applySheetImportBtn.addEventListener("click", applySheetImport);
 
 libraryBtn.addEventListener("click", openLibrary);
 closeLibraryBtn.addEventListener("click", closeLibrary);
@@ -1236,6 +1566,7 @@ document.addEventListener("keydown", e => {
   if (e.key === "Escape") {
     if (libraryDrawer.classList.contains("show")) closeLibrary();
     if (cloudModal.classList.contains("show")) closeCloud();
+    if (sheetImportModal.classList.contains("show")) closeSheetImport();
   }
 });
 
