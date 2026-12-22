@@ -1144,6 +1144,7 @@ function getBonusSheetField(label) {
   if (normalized.startsWith("BMINGGUANTO")) return "bonusMingguanTo";
   if (normalized.startsWith("BMINGGUANCB")) return "bonusMingguanCb";
   if (normalized.startsWith("BMINGGUANREFF")) return "bonusMingguanReff";
+  if (normalized.startsWith("TARIKREFF")) return "bonusTarikReff";
   return null;
 }
 
@@ -1232,7 +1233,8 @@ function parseSheetImport(raw) {
     "feeTtxQrisMinera", "feeQrisOasis", "feeQrisMinera", "totalQris",
     "setorRh", "setorKasUsdt", "setorKasFnc", "injectDrKasFnc",
     "threeD", "bunga", "bonusNew100", "bonusDp20", "bonusRungkat",
-    "bonusMingguanTo", "bonusMingguanCb", "bonusMingguanReff"
+    "bonusMingguanTo", "bonusMingguanCb", "bonusMingguanReff",
+    "bonusTarikReff"
   ]);
 
   const values = {};
@@ -1393,7 +1395,8 @@ function parseSheetImport(raw) {
     { key: "bonusRungkat", target: "B. RUNGKAT / ID", displayLabel: "B. RUNGKAT" },
     { key: "bonusMingguanTo", target: "B. MINGGUAN TO / ID", displayLabel: "B. MINGGUAN TO" },
     { key: "bonusMingguanCb", target: "B. MINGGUAN CB / ID", displayLabel: "B. MINGGUAN CB" },
-    { key: "bonusMingguanReff", target: "B. MINGGUAN REFF / ID", displayLabel: "B. MINGGUAN REFF" }
+    { key: "bonusMingguanReff", target: "B. MINGGUAN REFF / ID", displayLabel: "B. MINGGUAN REFF" },
+    { key: "bonusTarikReff", target: "TARIK REFF / ID", displayLabel: "TARIK REFF" }
   ];
 
   for (const bonus of bonusDefinitions) {
@@ -1512,6 +1515,21 @@ function buildSheetImportResult(noteText, plan) {
     return true;
   }
 
+  function ensureBonusRow(label) {
+    const targetKey = normalizeSheetLabel(label);
+    if (lines.some(line => bonusBaseKey(line) === targetKey)) return;
+
+    const anchorKey = normalizeSheetLabel("B. MINGGUAN REFF / ID");
+    const anchorIndex = lines.findIndex(line => bonusBaseKey(line) === anchorKey);
+    if (anchorIndex >= 0) {
+      lines.splice(anchorIndex + 1, 0, label);
+      applied.push(label + " (baris baru)");
+      return;
+    }
+
+    warnings.push("Baris " + label + " tidak dapat ditambahkan otomatis karena bagian bonus tidak ditemukan.");
+  }
+
   function sectionRange(header) {
     const startIndex = findHeadingIndex(header);
     if (startIndex < 0) return null;
@@ -1530,6 +1548,8 @@ function buildSheetImportResult(noteText, plan) {
       warnings.push("Baris TGL tidak ditemukan; tanggal tidak diubah.");
     }
   }
+
+  ensureBonusRow("TARIK REFF / ID");
 
   const transactionStart = findLabelIndexes("R")[0];
   const transactionEnd = findLabelIndexes("TT")[0] ?? lines.length;
