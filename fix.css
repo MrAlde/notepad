@@ -213,3 +213,15 @@
     text-align:left;
   }
 }
+
+
+/* BW NXS import preview */
+.bw-nxs-preview-output{
+  margin:0;
+  padding:8px 4px;
+  overflow:auto;
+  white-space:pre;
+  color:#dce4ee;
+  font:12px/1.55 Consolas,monospace;
+  tab-size:2;
+}
