@@ -2406,16 +2406,15 @@ function parseBwNxsImport(raw) {
   incomeRows.sort((a,b) => b.value - a.value);
   const totalIncome = incomeRows.reduce((sum,item) => sum + item.value,0);
 
-  // Align labels and colons independently for each logical block, like SO188.
+  // Keep exactly one space before and after each colon, like Happybet.
+  // Do not pad labels to align columns; this keeps BW NXS compact and consistent.
   function alignBwBlock(block) {
-    const parsed = block.map(line => {
+    return block.map(line => {
       const match = String(line).match(/^(.*?)\s*:\s*(.*)$/);
-      return match ? { label:match[1].trim(), value:match[2], matched:true } : { line, matched:false };
+      return match
+        ? match[1].trim() + " : " + match[2].trim()
+        : line;
     });
-    const width = Math.max(0, ...parsed.filter(row => row.matched).map(row => row.label.length));
-    return parsed.map(row => row.matched
-      ? row.label.padEnd(width) + " : " + row.value
-      : row.line);
   }
 
   const stockBlock = alignBwBlock([
