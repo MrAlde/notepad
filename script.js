@@ -2739,15 +2739,15 @@ function parseHbNxsImport(raw) {
     bonuses.push({label,value,count});
   }
 
+  // TARIK KREDIT PASSIVE MEMBER is optional: on some dates the label
+  // may be present without an ID count or amount, or the row may be absent.
   const passiveIndex=findIndex("TARIK KREDIT PASSIVE MEMBER",bonusStart>=0?bonusStart:0);
   const passiveRow=passiveIndex>=0?rows[passiveIndex]:null;
   const passiveValue=getValue(passiveRow);
   const passiveCountMatch=passiveRow?.inline.match(/([\d.]+)\s*ID\b/i);
   const passiveCount=passiveCountMatch?passiveCountMatch[1]+" ID":"";
-  if (!passiveRow) errors.push("Baris TARIK KREDIT PASSIVE MEMBER tidak ditemukan.");
-  else if (!passiveCount) errors.push("Jumlah ID TARIK KREDIT PASSIVE MEMBER tidak terbaca.");
-  if (passiveValue.kind==="invalid" || passiveValue.kind==="blank") {
-    errors.push("Nominal TARIK KREDIT PASSIVE MEMBER tidak terbaca.");
+  if (passiveValue.kind==="invalid") {
+    errors.push("Nominal TARIK KREDIT PASSIVE MEMBER tidak valid.");
   }
 
   const expenseStart=findIndex("SETOR KE KAS FNC",passiveIndex>=0?passiveIndex+1:(bonusStart>=0?bonusStart:0));
@@ -2819,10 +2819,14 @@ function parseHbNxsImport(raw) {
     return line(item.label,"");
   };
 
-  const passiveLine=line("TARIK KREDIT PASSIVE MEMBER",
-    passiveCount && passiveValue.kind==="number"
-      ? passiveCount+" / "+formatSheetAmount(passiveValue.value)
-      : "");
+  let passiveLine="";
+  if (passiveRow && (passiveCount || passiveValue.kind==="number" || passiveValue.kind==="dash")) {
+    const passiveParts=[];
+    if (passiveCount) passiveParts.push(passiveCount);
+    if (passiveValue.kind==="number") passiveParts.push(formatSheetAmount(passiveValue.value));
+    else if (passiveValue.kind==="dash") passiveParts.push("-");
+    passiveLine=line("TARIK KREDIT PASSIVE MEMBER",passiveParts.join(" / "));
+  }
 
   const totalExpenses=expenseRows.reduce((sum,item)=>sum+item.value,0);
   const totalIncome=incomeRows.reduce((sum,item)=>sum+item.value,0);
@@ -2840,7 +2844,7 @@ function parseHbNxsImport(raw) {
     line("LP",fmt(transactions.LP,true)),
     "",
     ...bonuses.map(formatBonus),
-    passiveLine,
+    ...(passiveLine ? [passiveLine] : []),
     "",
     line("TTL DP",fmt(ttlDpValue)),
     line("TTL WD",fmt(ttlWdValue)),
