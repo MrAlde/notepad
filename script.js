@@ -1380,6 +1380,7 @@ function parseSheetImport(raw) {
     ["BIAYATOPUPNXSPAY", "feeTopUpNxsPay"],
     ["REKOFF", "rekOff"],
     ["PENDINGBANK", "pendingBank"],
+    ["STARTBALANCE", "startBalance"],
     ["INJECTDRKASFNC", "injectDrKasFnc"],
     ["3D", "threeD"],
     ["BUNGA", "bunga"]
@@ -1394,7 +1395,7 @@ function parseSheetImport(raw) {
     "setorKeKasFnc", "setorKeUsdt", "setorKeRh", "csSalahKerja",
     "feeTtxMinera", "feeTtxAndi", "feeTtxWdNxsPay", "feeTtxOasis",
     "feeTtxWdOasis", "feeTtxDpNxsPay", "feeNxsPay", "feeQrisAndi",
-    "feeTopUpNxsPay", "rekOff", "pendingBank",
+    "feeTopUpNxsPay", "rekOff", "pendingBank", "startBalance",
     "threeD", "bunga", "bonusNew100", "bonusDp20", "bonusRungkat",
     "bonusMingguanTo", "bonusMingguanCb", "bonusMingguanReff",
     "bonusTarikReff"
@@ -1424,7 +1425,7 @@ function parseSheetImport(raw) {
     ["feeTopUpNxsPay", "BIAYA TOP UP NXSPAY"],
     ["rekOff", "REK OFF"]
   ]);
-  const managedIncomeLabels = ["PENDING BANK", "INJECT DR KAS FNC", "3D"];
+  const managedIncomeLabels = ["PENDING BANK", "INJECT DR KAS FNC", "3D", "START BALANCE"];
 
   const values = {};
   const occurrences = {};
@@ -1534,7 +1535,7 @@ function parseSheetImport(raw) {
 
   const expenseSnapshot = Array.from(expenseFieldTargets.keys())
     .some(key => Array.isArray(occurrences[key]) && occurrences[key].length > 0);
-  const incomeSnapshot = ["pendingBank", "injectDrKasFnc", "threeD"]
+  const incomeSnapshot = ["pendingBank", "injectDrKasFnc", "threeD", "startBalance"]
     .some(key => Array.isArray(occurrences[key]) && occurrences[key].length > 0);
 
   const expenseRows = [];
@@ -1550,7 +1551,8 @@ function parseSheetImport(raw) {
   const incomeSources = [
     ["PENDING BANK", values.pendingBank],
     ["INJECT DR KAS FNC", injectIncome],
-    ["3D", values.threeD]
+    ["3D", values.threeD],
+    ["START BALANCE", values.startBalance]
   ];
   for (const [target, value] of incomeSources) {
     if (value?.kind === "number" && value.value !== 0) incomeRows.push({target,value});
@@ -2277,11 +2279,12 @@ function collectDailyCashflowRows(rows, start, end, getValue, errors, sourceLabe
   const incomeLabels = new Map([
     ["PENDINGBANK", "PENDING BANK"],
     ["INJECTDRKASFNC", "INJECT DR KAS FNC"],
-    ["3D", "3D"]
+    ["3D", "3D"],
+    ["STARTBALANCE", "START BALANCE"]
   ]);
   const ignoredLabels = new Set([
     "DRMDR", "DRBRI", "DRBNI", "DRQRISEWALLET", "2D",
-    "STARTBALANCE", "TOTAL", "TTLDP", "TTLWD", "SELISIH", "CROSS"
+    "TOTAL", "TTLDP", "TTLWD", "SELISIH", "CROSS"
   ]);
   const expenseRows = [];
   const incomeRows = [];
