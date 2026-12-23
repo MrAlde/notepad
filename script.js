@@ -1363,6 +1363,23 @@ function parseSheetImport(raw) {
     ["SETORRH", "setorRh"],
     ["SETORKASUSDT", "setorKasUsdt"],
     ["SETORKASFNC", "setorKasFnc"],
+    ["SETORKEKASFNC", "setorKeKasFnc"],
+    ["SETORKEUSDT", "setorKeUsdt"],
+    ["SETORKERH", "setorKeRh"],
+    ["CSSALAHKERJA", "csSalahKerja"],
+    ["BIAYATTXMINERA", "feeTtxMinera"],
+    ["BIAYATTXANDI", "feeTtxAndi"],
+    ["BIAYATTXWDNXSPAY", "feeTtxWdNxsPay"],
+    ["BIAYATTXOASIS", "feeTtxOasis"],
+    ["BIAYATTXWDOASIS", "feeTtxWdOasis"],
+    ["BIAYATTXDPNXSPAY", "feeTtxDpNxsPay"],
+    ["FEEQRISMINERA", "feeQrisMinera"],
+    ["FEEQRISOASIS", "feeQrisOasis"],
+    ["FEENXSPAY", "feeNxsPay"],
+    ["FEEQRISANDI", "feeQrisAndi"],
+    ["BIAYATOPUPNXSPAY", "feeTopUpNxsPay"],
+    ["REKOFF", "rekOff"],
+    ["PENDINGBANK", "pendingBank"],
     ["INJECTDRKASFNC", "injectDrKasFnc"],
     ["3D", "threeD"],
     ["BUNGA", "bunga"]
@@ -1374,10 +1391,40 @@ function parseSheetImport(raw) {
     "feeTtxBank", "feeAdmBank", "feeSmsBank", "feeTtxQrisAndi",
     "feeTtxQrisMinera", "feeQrisOasis", "feeQrisMinera", "totalQris",
     "setorRh", "setorKasUsdt", "setorKasFnc", "injectDrKasFnc",
+    "setorKeKasFnc", "setorKeUsdt", "setorKeRh", "csSalahKerja",
+    "feeTtxMinera", "feeTtxAndi", "feeTtxWdNxsPay", "feeTtxOasis",
+    "feeTtxWdOasis", "feeTtxDpNxsPay", "feeNxsPay", "feeQrisAndi",
+    "feeTopUpNxsPay", "rekOff", "pendingBank",
     "threeD", "bunga", "bonusNew100", "bonusDp20", "bonusRungkat",
     "bonusMingguanTo", "bonusMingguanCb", "bonusMingguanReff",
     "bonusTarikReff"
   ]);
+
+  const expenseFieldTargets = new Map([
+    ["setorKasFnc", "SETOR KAS FNC"],
+    ["setorKeKasFnc", "SETOR KE KAS FNC"],
+    ["setorKeUsdt", "SETOR KE USDT"],
+    ["setorKeRh", "SETOR KE RH"],
+    ["csSalahKerja", "CS SALAH KERJA"],
+    ["feeAdmBank", "BIAYA ADM BANK"],
+    ["feeSmsBank", "BIAYA SMS BANK"],
+    ["feeTtxBank", "BIAYA TTX BANK"],
+    ["feeTtxMinera", "BIAYA TTX MINERA"],
+    ["feeTtxAndi", "BIAYA TTX ANDI"],
+    ["feeTtxQrisAndi", "BIAYA TTX QRIS ANDI"],
+    ["feeTtxQrisMinera", "BIAYA TTX QRIS MINERA"],
+    ["feeTtxWdNxsPay", "BIAYA TTX WD NXSPAY"],
+    ["feeTtxOasis", "BIAYA TTX OASIS"],
+    ["feeTtxWdOasis", "BIAYA TTX WD OASIS"],
+    ["feeTtxDpNxsPay", "BIAYA TTX DP NXSPAY"],
+    ["feeQrisMinera", "FEE QRIS MINERA"],
+    ["feeQrisOasis", "FEE QRIS OASIS"],
+    ["feeNxsPay", "FEE NXSPAY"],
+    ["feeQrisAndi", "FEE QRIS ANDI"],
+    ["feeTopUpNxsPay", "BIAYA TOP UP NXSPAY"],
+    ["rekOff", "REK OFF"]
+  ]);
+  const managedIncomeLabels = ["PENDING BANK", "INJECT DR KAS FNC", "3D"];
 
   const values = {};
   const occurrences = {};
@@ -1438,7 +1485,15 @@ function parseSheetImport(raw) {
       continue;
     }
 
-    if (summaryOnlyFields.has(field)) continue;
+    if (summaryOnlyFields.has(field)) {
+      if (
+        (values[field]?.kind === "blank" || values[field]?.kind === "invalid") &&
+        parsed.kind !== "blank"
+      ) {
+        values[field] = parsed;
+      }
+      continue;
+    }
     if (parsed.kind === "blank") continue;
 
     const previous = values[field];
@@ -1475,6 +1530,31 @@ function parseSheetImport(raw) {
     };
   } else if (summaryInject.kind === "dash" || detailInjects.some(info => info.kind === "dash")) {
     injectIncome = { kind: "dash", value: 0, raw: "-" };
+  }
+
+  const expenseSnapshot = Array.from(expenseFieldTargets.keys())
+    .some(key => Array.isArray(occurrences[key]) && occurrences[key].length > 0);
+  const incomeSnapshot = ["pendingBank", "injectDrKasFnc", "threeD"]
+    .some(key => Array.isArray(occurrences[key]) && occurrences[key].length > 0);
+
+  const expenseRows = [];
+  const invalidExpenseRows = [];
+  for (const [key, target] of expenseFieldTargets) {
+    const value = values[key] || {kind:"blank",value:null,raw:""};
+    if (value.kind === "number" && value.value !== 0) expenseRows.push({target,value});
+    else if (value.kind === "invalid") invalidExpenseRows.push(target);
+  }
+
+  const incomeRows = [];
+  const invalidIncomeRows = [];
+  const incomeSources = [
+    ["PENDING BANK", values.pendingBank],
+    ["INJECT DR KAS FNC", injectIncome],
+    ["3D", values.threeD]
+  ];
+  for (const [target, value] of incomeSources) {
+    if (value?.kind === "number" && value.value !== 0) incomeRows.push({target,value});
+    else if (value?.kind === "invalid") invalidIncomeRows.push(target);
   }
 
   const valid = key => isUsableSheetAmount(values[key]);
@@ -1532,10 +1612,6 @@ function parseSheetImport(raw) {
   addUpdate("SELISIH", "selisih", "SLSH");
   addUpdate("CROSS", "cross", "CROSS");
 
-  addUpdate("SETOR KAS FNC", "setorKasFnc", "SETOR KAS FNC", { section: "expenses" });
-  addUpdate("BIAYA FEE QRIS OASIS", "feeQrisOasis", "BIAYA FEE QRIS OASIS", { section: "expenses" });
-  addUpdate("BIAYA TTX BANK", "feeTtxBank", "BIAYA TTX BANK", { section: "expenses" });
-
   const bonusDefinitions = [
     { key: "bonusNew100", target: "B. NEW 100% / ID", displayLabel: "B. NEW 100%" },
     { key: "bonusDp20", target: "B. DP 20% / ID", displayLabel: "B. DP 20%" },
@@ -1565,19 +1641,17 @@ function parseSheetImport(raw) {
     });
   }
 
-  // Only create an income row when there is an actual non-zero transaction.
-  if (injectIncome?.kind === "number" && injectIncome.value !== 0) {
-    updates.push({
-      target: "INJECT DR KAS FNC",
-      value: injectIncome,
-      source: "INJECT DR KAS FNC (kolom hijau)",
-      section: "income"
-    });
-  }
-
   return {
     values,
     updates,
+    expenseSnapshot,
+    expenseRows,
+    invalidExpenseRows,
+    managedExpenseLabels: Array.from(new Set(expenseFieldTargets.values())),
+    incomeSnapshot,
+    incomeRows,
+    invalidIncomeRows,
+    managedIncomeLabels,
     conflicts,
     date,
     missingCore,
@@ -1763,20 +1837,39 @@ function buildSheetImportResult(noteText, plan) {
     }
   }
 
-  // When the copied sheet includes INJECT rows but no non-zero transaction,
-  // remove any stale INJECT line from UANG MASUK entirely.
-  const hasInjectUpdate = plan.updates.some(item => item.section === "income");
-  if (!hasInjectUpdate) {
-    const income = sectionRange("UANG MASUK");
-    if (income) {
-      for (let i = income.end - 1; i > income.start; i--) {
-        const match = lineMatch(lines[i]);
-        if (match && normalizeSheetLabel(match[2]) === "INJECTDRKASFNC") {
-          lines.splice(i, 1);
-          applied.push("INJECT DR KAS FNC (dihapus karena tidak ada transaksi)");
-        }
+  function rebuildManagedCashflowSection(header, managedLabels, rows) {
+    const range = sectionRange(header);
+    if (!range) {
+      errors.push("Bagian " + header + " atau baris TOTAL-nya tidak ditemukan.");
+      return;
+    }
+    const managedKeys = new Set((managedLabels || []).map(normalizeSheetLabel));
+    for (let i = range.total - 1; i > range.start; i--) {
+      const match = lineMatch(lines[i]);
+      if (match && managedKeys.has(normalizeSheetLabel(match[2]))) {
+        lines.splice(i, 1);
       }
     }
+    let rebuilt = sectionRange(header);
+    for (const item of (rows || [])) {
+      lines.splice(rebuilt.total, 0,
+        item.target + " : " + formatSheetValue(item.value));
+      applied.push(item.target);
+      rebuilt = sectionRange(header);
+    }
+  }
+
+  for (const label of (plan.invalidExpenseRows || [])) {
+    errors.push("Nominal " + label + " tidak valid pada sumber Google Sheets.");
+  }
+  for (const label of (plan.invalidIncomeRows || [])) {
+    errors.push("Nominal " + label + " tidak valid pada sumber Google Sheets.");
+  }
+  if (plan.expenseSnapshot) {
+    rebuildManagedCashflowSection("UANG KELUAR", plan.managedExpenseLabels, plan.expenseRows);
+  }
+  if (plan.incomeSnapshot) {
+    rebuildManagedCashflowSection("UANG MASUK", plan.managedIncomeLabels, plan.incomeRows);
   }
 
   // STOCK is calculated from the final balances in SO188, never copied from Sheets.
@@ -2180,6 +2273,39 @@ function applySheetImport() {
 }
 
 /* ===== BW NXS IMPORT (separate from SO188) ===== */
+function collectDailyCashflowRows(rows, start, end, getValue, errors, sourceLabel) {
+  const incomeLabels = new Map([
+    ["PENDINGBANK", "PENDING BANK"],
+    ["INJECTDRKASFNC", "INJECT DR KAS FNC"],
+    ["3D", "3D"]
+  ]);
+  const ignoredLabels = new Set([
+    "DRMDR", "DRBRI", "DRBNI", "DRQRISEWALLET", "2D",
+    "STARTBALANCE", "TOTAL", "TTLDP", "TTLWD", "SELISIH", "CROSS"
+  ]);
+  const expenseRows = [];
+  const incomeRows = [];
+
+  for (let i = Math.max(0, start); i < Math.min(rows.length, end); i++) {
+    const row = rows[i];
+    if (!row || !row.norm || ignoredLabels.has(row.norm)) continue;
+    const incomeLabel = incomeLabels.get(row.norm);
+    const value = getValue(row);
+    if (value.kind === "invalid") {
+      errors.push("Nominal " + (incomeLabel || row.label) +
+        " tidak valid pada " + sourceLabel + ".");
+      continue;
+    }
+    if (value.kind !== "number" || value.value === 0) continue;
+    if (incomeLabel) incomeRows.push({label:incomeLabel,value:value.value});
+    else expenseRows.push({label:row.label.trim(),value:value.value});
+  }
+
+  expenseRows.sort((a,b) => b.value - a.value);
+  incomeRows.sort((a,b) => b.value - a.value);
+  return {expenseRows,incomeRows};
+}
+
 function parseBwNxsImport(raw) {
   const rows = [];
   let date = null;
@@ -2339,34 +2465,21 @@ function parseBwNxsImport(raw) {
     bonuses.push({label,value,count});
   }
 
-  const expenseDefs = [
-    "FEE NXSPAY", "BIAYA TTX WD NXSPAY", "BIAYA TTX BANK",
-    "BIAYA ADM BANK", "BIAYA TOP UP NSXPAY", "BIAYA TTX DP NXSPAY"
-  ];
   const expenseEnd = findIndex("TTL DP", expenseStart >= 0 ? expenseStart : 0);
-  const expenseRows = [];
-  for (const label of expenseDefs) {
-    const row = getRow(label, expenseStart >= 0 ? expenseStart : 0,
-      expenseEnd >= 0 ? expenseEnd : rows.length);
-    if (!row) {
-      errors.push("Baris " + label + " tidak ditemukan di ringkasan UANG KELUAR.");
-      continue;
-    }
-    const value = getValue(row);
-    if (value.kind === "invalid") {
-      errors.push("Nominal " + label + " tidak valid.");
-      continue;
-    }
-    if (value.kind === "number" && value.value !== 0) expenseRows.push({label,value:value.value});
-  }
-  expenseRows.sort((a,b) => b.value - a.value);
-
-  const injectRow = getRow("INJECT DR KAS FNC",
+  const cashflow = collectDailyCashflowRows(
+    rows,
     expenseStart >= 0 ? expenseStart : 0,
-    expenseEnd >= 0 ? expenseEnd : rows.length);
-  if (!injectRow) errors.push("Baris INJECT DR KAS FNC tidak ditemukan di ringkasan.");
-  const injectValue = getValue(injectRow);
-  if (injectValue.kind === "invalid") errors.push("Nominal INJECT DR KAS FNC tidak valid.");
+    expenseEnd >= 0 ? expenseEnd : rows.length,
+    getValue,
+    errors,
+    "ringkasan BW NXS"
+  );
+  const expenseRows = cashflow.expenseRows;
+  const incomeRows = cashflow.incomeRows;
+  const injectItem = incomeRows.find(item => item.label === "INJECT DR KAS FNC");
+  const injectValue = injectItem
+    ? {kind:"number",value:injectItem.value,raw:String(injectItem.value)}
+    : {kind:"blank",value:null,raw:""};
 
   const postExpenseStart = expenseEnd >= 0 ? expenseEnd : 0;
   const postExpenseValues = {};
@@ -2397,13 +2510,6 @@ function parseBwNxsImport(raw) {
 
   const totalExpenses = expenseRows.reduce((sum,item) => sum + item.value,0);
 
-  // BW NXS income rows are kept as a list and sorted largest-to-smallest,
-  // matching the UANG KELUAR ordering. Current template includes INJECT only.
-  const incomeRows = [];
-  if (injectValue.kind === "number" && injectValue.value !== 0) {
-    incomeRows.push({ label:"INJECT DR KAS FNC", value:injectValue.value });
-  }
-  incomeRows.sort((a,b) => b.value - a.value);
   const totalIncome = incomeRows.reduce((sum,item) => sum + item.value,0);
 
   // Keep exactly one space before and after each colon, like Happybet.
@@ -2642,7 +2748,8 @@ function parseHbNxsImport(raw) {
     const colon = rawLabel.indexOf(":");
     const label = (colon >= 0 ? rawLabel.slice(0,colon) : rawLabel).trim();
     const inline = colon >= 0 ? rawLabel.slice(colon+1).trim() : "";
-    const valueRaw = first === 0 ? (cleaned[1] || "") : "";
+    const adjacentValue = cleaned[first + 1] || "";
+    const valueRaw = adjacentValue || (/\bID\b/i.test(inline) ? "" : inline);
     rows.push({label,norm:normalizeSheetLabel(label),inline,valueRaw});
   }
 
@@ -2754,41 +2861,16 @@ function parseHbNxsImport(raw) {
   if (expenseStart<0) errors.push("Bagian transaksi pengeluaran/pemasukan tidak ditemukan.");
   if (expenseEnd<0) errors.push("Baris TTL DP tidak ditemukan.");
 
-  const expenseDefs=[
-    "SETOR KE KAS FNC",
-    "FEE QRIS OASIS",
-    "FEE NXSPAY",
-    "BIAYA TTX WD NXSPAY",
-    "BIAYA TTX BANK",
-    "BIAYA TTX DP NXSPAY",
-    "BIAYA TOP UP NXSPAY"
-  ];
-  const expenseRows=[];
-  for (const label of expenseDefs) {
-    const row=getRow(label,expenseStart>=0?expenseStart:0,expenseEnd>=0?expenseEnd:rows.length);
-    if (!row) {
-      errors.push("Baris pengeluaran "+label+" tidak ditemukan.");
-      continue;
-    }
-    const value=getValue(row);
-    if (value.kind==="invalid") errors.push("Nominal pengeluaran "+label+" tidak valid.");
-    else if (value.kind==="number" && value.value!==0) expenseRows.push({label,value:value.value});
-  }
-  expenseRows.sort((a,b)=>b.value-a.value);
-
-  const incomeDefs=["INJECT DR KAS FNC","3D"];
-  const incomeRows=[];
-  for (const label of incomeDefs) {
-    const row=getRow(label,expenseStart>=0?expenseStart:0,expenseEnd>=0?expenseEnd:rows.length);
-    if (!row) {
-      errors.push("Baris pemasukan "+label+" tidak ditemukan.");
-      continue;
-    }
-    const value=getValue(row);
-    if (value.kind==="invalid") errors.push("Nominal pemasukan "+label+" tidak valid.");
-    else if (value.kind==="number" && value.value!==0) incomeRows.push({label,value:value.value});
-  }
-  incomeRows.sort((a,b)=>b.value-a.value);
+  const cashflow = collectDailyCashflowRows(
+    rows,
+    expenseStart >= 0 ? expenseStart : 0,
+    expenseEnd >= 0 ? expenseEnd : rows.length,
+    getValue,
+    errors,
+    "ringkasan HB NXS"
+  );
+  const expenseRows = cashflow.expenseRows;
+  const incomeRows = cashflow.incomeRows;
 
   const ttlDpIndex=expenseEnd;
   const ttlWdIndex=findIndex("TTL WD",ttlDpIndex>=0?ttlDpIndex+1:0);
